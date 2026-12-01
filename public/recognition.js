@@ -1,5 +1,5 @@
 import { artUrl, parseQuery, withRequestTimeout } from './data.js';
-import { readSlabIdentity } from './slab.js';
+import { readSlabIdentity, slabLabelEvidence } from './slab.js';
 
 function cropped(canvas, [left, top, width, height], threshold) {
   const crop = document.createElement('canvas');
@@ -25,6 +25,17 @@ function cropped(canvas, [left, top, width, height], threshold) {
     context.putImageData(pixels, padding, padding);
   }
   return crop;
+}
+
+export async function detectSlab(worker, original, frame, code) {
+  await worker.setParameters({ tessedit_pageseg_mode: '6' });
+  for (const source of new Set([frame, original])) {
+    const { data } = await worker.recognize(cropped(source, [.05, .02, .9, .34], 0));
+    const text = data.text.normalize('NFKC');
+    const identity = readSlabIdentity(text, code);
+    if (slabLabelEvidence(text, code, identity)) return identity;
+  }
+  return null;
 }
 
 function titleWords(text, language) {

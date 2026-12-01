@@ -70,6 +70,14 @@ export function readSlabIdentity(text, code) {
     cert: number ? { number, company, source: code ? 'Barcode' : 'Label OCR' } : null };
 }
 
+export function slabLabelEvidence(text, code, identity = readSlabIdentity(text, code)) {
+  if (code?.company) return true;
+  const gradeLabel = /\b(?:GEM\s*(?:MT|MINT)|PRISTINE|BLACK\s+LABEL|NM[- ]?MT|EX[- ]?MT)\b/i.test(text);
+  const explicitCert = /\bCERT(?:IFICATION)?\s*(?:(?:NO\.?|NUMBER)\s*)?[:#-]?\s*\d{6,12}\b/i.test(text);
+  return Boolean((identity.company && (identity.score || identity.cert || gradeLabel)) ||
+    (gradeLabel && (explicitCert || (code?.number && text.includes(code.number)))));
+}
+
 export function verificationUrl(cert) {
   return cert?.company === 'PSA' && certPattern.test(cert.number) ? psaUrl + cert.number + '/psa' : '';
 }

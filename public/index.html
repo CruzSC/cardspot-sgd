@@ -88,13 +88,13 @@
       <section class="panel scan-panel" aria-labelledby="scan-title">
         <div class="section-head scanner-head">
           <h2 id="scan-title">Camera</h2>
-          <div class="segmented" role="group" aria-label="Card type"><button data-kind="raw" aria-pressed="true">Raw</button><button data-kind="slab" aria-pressed="false">Slab</button></div>
+          <div class="segmented" role="group" aria-label="Scan mode"><button data-kind="auto" aria-pressed="true">Auto</button><button data-kind="raw" aria-pressed="false">Raw</button><button data-kind="slab" aria-pressed="false">Slab</button></div>
         </div>
         <div class="capture" id="drop">
           <canvas id="photo-preview" role="img" aria-label="Your card photo" hidden></canvas>
           <div id="viewfinder" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="frame-card"></span></div>
-          <p id="capture-label">Frame one card</p>
-          <span id="capture-hint">English and Japanese are detected automatically.</span>
+          <p id="capture-label">Frame one card or slab</p>
+          <span id="capture-hint">Auto checks the card type and language.</span>
         </div>
         <div class="scanner-actions">
           <button class="scan-action" id="upload-button" type="button"><span class="action-icon"><i class="icon icon-photo" aria-hidden="true"></i></span>Upload photo</button>
@@ -137,7 +137,7 @@
         <div id="photo-actions" class="actions" hidden><button class="outline" id="adjust-photo" type="button">Adjust photo</button><button class="outline" id="retry-photo" type="button">Retry scan</button></div>
         <form id="search-form">
           <div class="search-heading">
-            <label for="query" id="query-label">Search by name or number</label>
+            <label for="query" id="query-label">Search by card or PSA cert</label>
             <div class="segmented" role="group" aria-label="Search language"><button type="button" data-lang="en" aria-pressed="true">English</button><button type="button" data-lang="ja" aria-pressed="false">Japanese</button></div>
           </div>
           <div class="search-row"><input id="query" type="search" placeholder="e.g. Umbreon VMAX 215/203" required><button class="outline" type="submit">Search</button></div>

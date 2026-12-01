@@ -1,5 +1,5 @@
 import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
-import { readCard, rankByArtwork } from './recognition.js';
+import { detectSlab, readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
@@ -18,6 +18,7 @@ async function json(url, signal) {
 }
 
 let lang = 'en';
+let scanMode = 'auto';
 let kind = 'raw';
 let grade = { company: '', score: '' };
 let slabCert = null;
@@ -93,25 +94,28 @@ function updateLanguage(value) {
   updateSearchHint();
   for (const button of $$('[data-lang]')) button.setAttribute('aria-pressed', button.dataset.lang === lang);
 }
-function setKind(value) {
-  if (kind === value) return;
-  kind = value;
+function setScanMode(value) {
+  if (scanMode === value) return;
+  const rescan = selectedPhoto?.revision === photoRevision;
+  scanMode = value;
+  if (value !== 'auto') kind = value;
   photoRevision++;
   clearSearch();
   status('#scan-status', '');
   resetSlab();
   updateSearchHint();
-  for (const button of $$('[data-kind]')) button.setAttribute('aria-pressed', button.dataset.kind === kind);
+  for (const button of $$('[data-kind]')) button.setAttribute('aria-pressed', button.dataset.kind === scanMode);
+  if (rescan) return scanPhoto();
   renderResult();
 }
 
 function updateSearchHint() {
-  $('#query-label').textContent = kind === 'slab' ? 'Search by card or PSA cert' : 'Search by name or number';
+  $('#query-label').textContent = scanMode === 'raw' ? 'Search by name or number' : 'Search by card or PSA cert';
   $('#query').placeholder = kind === 'slab' ? 'e.g. PSA cert 12345678' :
     lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. ' + sample.name + ' ' + collectorNumber(sample);
 }
 for (const button of $$('[data-lang]')) button.onclick = () => setLang(button.dataset.lang);
-for (const button of $$('[data-kind]')) button.onclick = () => setKind(button.dataset.kind);
+for (const button of $$('[data-kind]')) button.onclick = () => setScanMode(button.dataset.kind);
 
 function image(card, alt = '', css = '') {
   const url = artUrl(card);
@@ -252,7 +256,9 @@ function renderResult() {
     view.innerHTML = '<p class="meta">Scan a photo or search the catalog to compare prices.</p>';
     return;
   }
-  const gradeLabel = grade.company ? slabGradeLabel() : 'Grader and grade unconfirmed';
+  const gradeLabel = grade.company
+    ? (grade.score ? slabGradeLabel() : grade.company + ' · Grade unconfirmed')
+    : 'Grader and grade unconfirmed';
   const live = currentQuotes();
   const sources = marketSources(card, lang, kind, compGrade());
   const gradePickers = kind === 'slab' ? '<div class="grade-row"><label for="company">Grader</label><select id="company">' +
@@ -266,7 +272,7 @@ function renderResult() {
       '<option value="' + key + '"' + (key === compScope ? ' selected' : '') + (enabled ? '' : ' disabled') + '>' +
       label + '</option>').join('') + '</select></div>' : '';
   view.innerHTML = '<div class="identity">' + image(card, card.name, 'art') + '<div><h3>' + escape(card.name) + '</h3><p class="meta">' +
-    escape(identityText(card, lang)) + '</p><p class="meta">' + escape(kind === 'slab' ? gradeLabel : 'Raw card') + '</p></div></div>' +
+    escape(identityText(card, lang)) + '</p><p class="meta">' + escape(kind === 'slab' ? 'Graded slab · ' + gradeLabel : 'Raw card') + '</p></div></div>' +
     '<div class="result-body"><h3>' + (kind === 'slab' ? 'Graded prices and recent sales' : 'Prices and recent sales') + '</h3>' + gradePickers +
     sources.map(source => sourceRow(source, live)).join('') + '<p class="status" id="lookup-status" role="status" hidden></p></div>';
   if (kind === 'slab') {
@@ -626,12 +632,14 @@ $('#search-form').onsubmit = event => {
   event.preventDefault();
   photoRevision++;
   status('#scan-status', '');
+  const query = $('#query').value.trim();
+  const cert = scanMode !== 'raw' ? parseSlabCode(query.replace(/^PSA(?:\s+CERT)?\s*#?\s*/i, '')) : null;
+  kind = cert || scanMode === 'slab' ? 'slab' : 'raw';
+  updateSearchHint();
   resetSlab();
   card = null;
   example = false;
   renderResult();
-  const query = $('#query').value.trim();
-  const cert = kind === 'slab' ? parseSlabCode(query.replace(/^PSA(?:\s+CERT)?\s*#?\s*/i, '')) : null;
   if (cert) searchSlabCertificate(cert);
   else search(query);
 };
@@ -675,13 +683,14 @@ async function openPhoto(file) {
   clearSearch();
   card = null;
   example = false;
+  resetSlab();
   renderResult();
   selectedPhoto = null;
   $('#photo-preview').hidden = true;
   $('#photo-actions').hidden = true;
   $('#viewfinder').hidden = false;
-  $('#capture-label').textContent = 'Frame one card';
-  $('#capture-hint').textContent = 'English and Japanese are detected automatically.';
+  $('#capture-label').textContent = 'Frame one card or slab';
+  $('#capture-hint').textContent = 'Auto checks the card type and language.';
   status('#scan-status', 'Opening your photo…');
   let source;
   try {
@@ -696,7 +705,7 @@ async function openPhoto(file) {
 }
 
 function selectPhoto(source, corners = null) {
-  selectedPhoto = { source, corners, adjusted: null };
+  selectedPhoto = { source, corners, adjusted: false };
   $('#photo-preview').hidden = false;
   $('#viewfinder').hidden = true;
   $('#photo-actions').hidden = false;
@@ -709,7 +718,10 @@ async function scanPhoto() {
   if (!selectedPhoto) return;
   const { source, corners, adjusted } = selectedPhoto;
   const revision = ++photoRevision;
-  const slab = kind === 'slab';
+  selectedPhoto.revision = revision;
+  const auto = scanMode === 'auto';
+  let slab = scanMode === 'slab';
+  kind = slab ? 'slab' : 'raw';
   clearSearch();
   const control = new AbortController();
   searchControl = control;
@@ -719,29 +731,42 @@ async function scanPhoto() {
   resetSlab();
   renderResult();
   status('#scan-status', 'Preparing the scanner…');
-  drawPhoto($('#photo-preview'), adjusted ?? source, 480);
+  drawPhoto($('#photo-preview'), source, 480);
   let worker;
   let finished = false;
   let timeout;
   const stopped = new Promise(resolve => control.signal.addEventListener('abort', resolve, { once: true }));
   try {
-    const canvases = adjusted ? [adjusted] : cardFrames(source, slab);
-    if (!adjusted && corners && validCorners(corners)) {
-      canvases.splice(canvases.length - 1, 0, rectifyPhoto(source, corners, slab, .045));
-    }
+    const framesFor = isSlab => {
+      if (adjusted) return [rectifyPhoto(source, corners, isSlab)];
+      const frames = cardFrames(source, isSlab);
+      if (corners && validCorners(corners)) {
+        frames.splice(frames.length - 1, 0, rectifyPhoto(source, corners, isSlab, .045));
+      }
+      return frames;
+    };
+    const slabFrames = auto || slab ? framesFor(true) : null;
     let code = null;
     let triedCert = '';
+    const showType = () => {
+      $('#capture-label').textContent = slab ? ['Graded slab', slabGradeLabel()].filter(Boolean).join(' · ') : 'Raw card';
+    };
     const matchCertificate = async () => {
       if (slabCert?.company !== 'PSA' || slabCert.number === triedCert) return false;
       triedCert = slabCert.number;
-      return matchSlabCertificate(control, revision);
+      const matched = await matchSlabCertificate(control, revision);
+      if (!control.signal.aborted) showType();
+      return matched;
     };
-    if (slab) {
-      status('#scan-status', 'Reading the slab barcode…');
-      code = await Promise.race([scanSlabCode(adjusted ?? source, canvases[0]), stopped]);
+    if (slabFrames) {
+      status('#scan-status', auto ? 'Checking for a slab label or barcode…' : 'Reading the slab barcode…');
+      code = await Promise.race([scanSlabCode(source, slabFrames[0]), stopped]);
       if (control.signal.aborted) return;
       if (code?.company) {
+        slab = true;
+        kind = 'slab';
         applySlabIdentity({ company: code.company, cert: code });
+        showType();
         if (await matchCertificate()) return;
       }
     }
@@ -752,7 +777,7 @@ async function scanPhoto() {
       failOcr = reason => reject(new Error(String(reason)));
     });
     timeout = setTimeout(() => failOcr('OCR timed out'), 45000);
-    const startup = tesseract.createWorker(slab ? ['eng', 'jpn'] : ['jpn', 'eng'], tesseract.OEM.LSTM_ONLY, {
+    const startup = tesseract.createWorker(auto || slab ? ['eng', 'jpn'] : ['jpn', 'eng'], tesseract.OEM.LSTM_ONLY, {
       workerPath: scanAsset('worker.min.js'),
       corePath: scanAsset(''),
       langPath: scanAsset('').slice(0, -1),
@@ -766,17 +791,37 @@ async function scanPhoto() {
     clearTimeout(timeout);
     if (control.signal.aborted) return;
 
+    if (auto && !slab) {
+      timeout = setTimeout(() => failOcr('Slab detection timed out'), 25000);
+      const label = await Promise.race([detectSlab(worker, source, slabFrames[0], code), ocrFailure, stopped]);
+      clearTimeout(timeout);
+      if (control.signal.aborted) return;
+      if (label) {
+        slab = true;
+        kind = 'slab';
+        applySlabIdentity(label);
+        showType();
+        if (await matchCertificate()) return;
+      }
+      if (control.signal.aborted) return;
+    }
+    updateSearchHint();
+    showType();
+    const canvases = slab ? slabFrames : framesFor(false);
+    const photo = adjusted ? canvases[0] : source;
+    if (adjusted) drawPhoto($('#photo-preview'), photo, 480);
     let fallback;
     let catalogFailed = false;
     for (const [index, canvas] of canvases.entries()) {
       status('#scan-status', index ? 'Checking another view of the photo…' : 'Reading the card name and collector number…');
       status('#search-status', '');
       timeout = setTimeout(() => failOcr('OCR timed out'), 30000);
-      const found = await Promise.race([readCard(worker, canvas, slab, code, adjusted ?? source), ocrFailure, stopped]);
+      const found = await Promise.race([readCard(worker, canvas, slab, code, photo), ocrFailure, stopped]);
       clearTimeout(timeout);
       if (control.signal.aborted) return;
       if (slab) {
         applySlabIdentity(found.slabIdentity);
+        showType();
         if (await matchCertificate()) return;
         if (control.signal.aborted) return;
       }
@@ -796,7 +841,7 @@ async function scanPhoto() {
         if (!ranked.auto && ranked.language) updateLanguage(ranked.language);
         showCandidates(ranked.candidates, ranked.likely, ranked.auto);
         const language = ranked.candidates[0].language === 'ja' ? 'Japanese' : 'English';
-        return status('#scan-status', (ranked.auto ? language + ' card matched. Check the printing in the result.' :
+        return status('#scan-status', (ranked.auto ? language + (slab ? ' slab matched.' : ' card matched.') + ' Check the printing in the result.' :
           'Photo scanned. Confirm the card and its language below.') +
           (slab ? (grade.company && grade.score ? ' Check the grader and grade against the label.' :
             ' Select the grader and grade after confirming the card.') : ''));
@@ -856,9 +901,9 @@ cameraButton.onclick = async () => {
   if (cameraDialog.open) return;
   const request = ++cameraRequest;
   captureButton.disabled = true;
-  cameraGuide.classList.toggle('slab', kind === 'slab');
-  $('#camera-hint').textContent = kind === 'slab'
-    ? 'Fit the whole slab in the frame and keep the label and barcode sharp.'
+  cameraGuide.classList.toggle('slab', scanMode !== 'raw');
+  $('#camera-hint').textContent = scanMode !== 'raw'
+    ? 'Fit the whole card or holder in the frame. If there is a slab label, keep it sharp.'
     : 'Keep all four corners inside the guide. Hold steady and tilt slightly if there’s glare.';
   cameraDialog.showModal();
   status('#camera-status', 'Allow camera access to see the live preview.');
@@ -964,8 +1009,7 @@ for (const [index, handle] of handles.entries()) {
   };
 }
 $('#scan-crop').onclick = () => {
-  const adjusted = rectifyPhoto(cropSource, cropPoints, kind === 'slab');
-  selectedPhoto = { source: cropSource, corners: cropPoints, adjusted };
+  selectedPhoto = { source: cropSource, corners: cropPoints, adjusted: true };
   adjustDialog.close();
   scanPhoto();
 };
