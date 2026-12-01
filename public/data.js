@@ -62,7 +62,7 @@ export function ebayKeywords(card, lang, grade = '') {
   const set = card.set?.id || card.id.slice(0, -(String(card.localId).length + 1));
   const englishSet = set.toLowerCase() === 'sv03.5' ? 'Scarlet & Violet 151' : cardSet(card);
   const query = lang === 'ja' ? ['Pokemon', 'Japanese', set, number] : [card.name, englishSet, number];
-  return [...query, grade].filter(Boolean).join(' ');
+  return [...query, grade === 'Graded' ? '' : grade].filter(Boolean).join(' ');
 }
 
 export function marketSources(card, lang, kind, grade) {
@@ -75,9 +75,12 @@ export function marketSources(card, lang, kind, grade) {
   const ebay = {
     id: 'ebay', name: 'eBay', note: 'Sold listings, newest first',
     linkText: 'Open eBay sold listings',
-    activeUrl: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({ _nkw: ebayQuery, _sacat: '183454' }),
+    activeUrl: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({
+      _nkw: ebayQuery, _sacat: '183454', LH_ItemCondition: kind === 'slab' ? '2750' : '4000'
+    }),
     url: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({
-      _nkw: ebayQuery, LH_Sold: '1', LH_Complete: '1', _sop: '13'
+      _nkw: ebayQuery, _sacat: '183454', LH_ItemCondition: kind === 'slab' ? '2750' : '4000',
+      LH_Sold: '1', LH_Complete: '1', _sop: '13'
     })
   };
   if (kind === 'slab') {

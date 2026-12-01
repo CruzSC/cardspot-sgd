@@ -3,6 +3,7 @@ import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
+import { graders, scores, gradeTiers, parseSlabCode, scanSlabCode, verificationUrl } from './slab.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -18,7 +19,9 @@ async function json(url, signal) {
 
 let lang = 'en';
 let kind = 'raw';
-let grade = { company: 'PSA', score: '10' };
+let grade = { company: '', score: '' };
+let slabCert = null;
+let compScope = 'all';
 let card = sample;
 let example = true;
 const rates = {};
@@ -81,14 +84,26 @@ function setLang(value) {
   example = false;
   clearSearch();
   status('#scan-status', '');
-  $('#query').placeholder = lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. ' + sample.name + ' ' + collectorNumber(sample);
+  updateSearchHint();
   for (const button of $$('[data-lang]')) button.setAttribute('aria-pressed', button.dataset.lang === lang);
   renderResult();
 }
 function setKind(value) {
+  if (kind === value) return;
   kind = value;
+  photoRevision++;
+  clearSearch();
+  status('#scan-status', '');
+  resetSlab();
+  updateSearchHint();
   for (const button of $$('[data-kind]')) button.setAttribute('aria-pressed', button.dataset.kind === kind);
   renderResult();
+}
+
+function updateSearchHint() {
+  $('#query-label').textContent = kind === 'slab' ? 'Search by card or PSA cert' : 'Search by name or number';
+  $('#query').placeholder = kind === 'slab' ? 'e.g. PSA cert 12345678' :
+    lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. ' + sample.name + ' ' + collectorNumber(sample);
 }
 for (const button of $$('[data-lang]')) button.onclick = () => setLang(button.dataset.lang);
 for (const button of $$('[data-kind]')) button.onclick = () => setKind(button.dataset.kind);
@@ -128,8 +143,16 @@ function priceNode(price) {
   rateFor(price.currency);
   return '<div data-amount="' + price.amount + '" data-currency="' + escape(price.currency) + '">' + priceMarkup(price) + '</div>';
 }
+function compGrade() {
+  if (kind !== 'slab') return '';
+  if (compScope === 'exact' && grade.company && grade.score) return slabGradeLabel();
+  return compScope === 'grader' && grade.company ? grade.company : 'Graded';
+}
+function slabGradeLabel() {
+  return [grade.company, grade.score, grade.score === '10' ? grade.tier : ''].filter(Boolean).join(' ');
+}
 function itemKey() {
-  return [lang, card.id, kind, kind === 'slab' ? grade.company + ' ' + grade.score : ''].join('|');
+  return [lang, card.id, kind, compGrade()].join('|');
 }
 function options(values, current) {
   return values.map(value => '<option' + (value === current ? ' selected' : '') + '>' + escape(value) + '</option>').join('');
@@ -138,7 +161,7 @@ function currentQuotes() {
   const key = itemKey();
   if (!marketQuotes.has(key)) {
     const query = new URLSearchParams({ id: card.id, lang });
-    if (kind === 'slab') query.set('grade', grade.company + ' ' + grade.score);
+    if (kind === 'slab') query.set('grade', compGrade());
     marketQuotes.set(key, { loading: true });
     json('./api/market-prices?' + query).then(result => {
       marketQuotes.set(key, result);
@@ -224,19 +247,44 @@ function renderResult() {
     view.innerHTML = '<p class="meta">Scan a photo or search the catalog to compare prices.</p>';
     return;
   }
-  const gradeLabel = grade.company + ' ' + grade.score;
+  const gradeLabel = grade.company ? slabGradeLabel() : 'Grader and grade unconfirmed';
   const live = currentQuotes();
-  const sources = marketSources(card, lang, kind, gradeLabel);
+  const sources = marketSources(card, lang, kind, compGrade());
   const gradePickers = kind === 'slab' ? '<div class="grade-row"><label for="company">Grader</label><select id="company">' +
-    options(['PSA','CGC','BGS','SGC','TAG','ACE','Other'], grade.company) + '</select><label for="score">Grade</label><select id="score">' +
-    options(['10','9.5','9','8.5','8','7.5','7','6.5','6','5.5','5','4.5','4','3.5','3','2.5','2','1.5','1','Authentic'], grade.score) + '</select></div>' : '';
+    '<option value="">Choose grader</option>' + options(graders, grade.company) + '</select><label for="score">Grade</label><select id="score">' +
+    '<option value="">Choose grade</option>' + options(scores, grade.score) + '</select>' +
+    (gradeTiers[grade.company] && grade.score === '10' ? '<label for="grade-tier">Label</label><select id="grade-tier">' +
+      '<option value="">Standard</option>' + options([gradeTiers[grade.company]], grade.tier) + '</select>' : '') + '</div>' +
+    '<div class="grade-row"><label for="comp-scope">Compare sales</label><select id="comp-scope">' +
+    [['all', 'All graded copies', true], ['grader', 'Same grader', !!grade.company],
+      ['exact', 'Same grader and grade', !!(grade.company && grade.score)]].map(([key, label, enabled]) =>
+      '<option value="' + key + '"' + (key === compScope ? ' selected' : '') + (enabled ? '' : ' disabled') + '>' +
+      label + '</option>').join('') + '</select></div>' : '';
   view.innerHTML = '<div class="identity">' + image(card, card.name, 'art') + '<div><h3>' + escape(card.name) + '</h3><p class="meta">' +
     escape(identityText(card, lang)) + '</p><p class="meta">' + escape(kind === 'slab' ? gradeLabel : 'Raw card') + '</p></div></div>' +
     '<div class="result-body"><h3>' + (kind === 'slab' ? 'Graded prices and recent sales' : 'Prices and recent sales') + '</h3>' + gradePickers +
     sources.map(source => sourceRow(source, live)).join('') + '<p class="status" id="lookup-status" role="status" hidden></p></div>';
   if (kind === 'slab') {
-    $('#company').onchange = event => { grade.company = event.target.value; renderResult(); $('#company').focus(); };
-    $('#score').onchange = event => { grade.score = event.target.value; renderResult(); $('#score').focus(); };
+    for (const [id, field] of [['company', 'company'], ['score', 'score']]) {
+      $('#' + id).onchange = event => {
+        grade[field] = event.target.value;
+        grade.tier = '';
+        chooseCompScope();
+        renderResult();
+        $('#' + id).focus();
+      };
+    }
+    $('#comp-scope').onchange = event => {
+      compScope = event.target.value;
+      renderResult();
+      $('#comp-scope').focus();
+    };
+    if ($('#grade-tier')) $('#grade-tier').onchange = event => {
+      grade.tier = event.target.value;
+      chooseCompScope();
+      renderResult();
+      $('#grade-tier').focus();
+    };
   }
   for (const button of $$('[data-lookup]')) button.onclick = async () => {
     try {
@@ -246,6 +294,79 @@ function renderResult() {
       status('#lookup-status', 'Copy this search: ' + button.dataset.lookup);
     }
   };
+}
+
+function chooseCompScope() {
+  compScope = grade.company ? (grade.score ? 'exact' : 'grader') : 'all';
+}
+
+function showSlabReadout() {
+  const panel = $('#slab-readout');
+  panel.hidden = kind !== 'slab' || !slabCert;
+  if (panel.hidden) return;
+  $('#slab-cert-number').textContent = (slabCert.company ? slabCert.company + ' ' : '') + 'cert ' + slabCert.number;
+  $('#slab-cert-source').textContent = slabCert.verified ? 'Matched to a PSA certificate record' : 'Read by ' + slabCert.source + ' · check the label';
+  const link = $('#verify-slab');
+  const url = verificationUrl(slabCert);
+  link.hidden = !url;
+  if (url) link.href = url;
+}
+
+function resetSlab() {
+  slabCert = null;
+  grade = { company: '', score: '' };
+  compScope = 'all';
+  showSlabReadout();
+}
+
+function applySlabIdentity(identity) {
+  if (!identity) return;
+  if (identity.cert && (!slabCert || (!slabCert.verified && identity.cert.number === slabCert.number))) {
+    slabCert = { ...slabCert, ...identity.cert };
+  }
+  if (slabCert?.verified) return;
+  const company = identity.company || grade.company;
+  grade = { company, score: identity.score || (company === grade.company ? grade.score : ''),
+    tier: identity.tier || (company === grade.company ? grade.tier : '') };
+  chooseCompScope();
+  showSlabReadout();
+}
+
+async function matchSlabCertificate(control, revision) {
+  const cert = slabCert;
+  if (cert?.company !== 'PSA') return false;
+  const record = await withRequestTimeout(6500, signal =>
+    json('./api/slab-cert?' + new URLSearchParams({ number: cert.number }), signal), control.signal).catch(() => null);
+  if (control.signal.aborted || revision !== photoRevision || record?.status !== 'verified') return false;
+  const score = record.grade.match(/\b(10|[1-9](?:\.5)?|Authentic)\b/i)?.[1] ?? '';
+  grade = { company: 'PSA', score: /^authentic$/i.test(score) ? 'Authentic' : score };
+  chooseCompScope();
+  slabCert = { ...cert, verified: true };
+  showSlabReadout();
+  if (!record.name || !record.localId) return false;
+  const setId = record.brand.match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0];
+  const language = /\b(?:JAPANESE|JPN|JP)\b/i.test(record.brand) ? 'ja' : 'en';
+  const parsed = parseQuery(record.localId.replace(/^#\s*/, ''));
+  if (!parsed.number) return false;
+  const matches = await withRequestTimeout(5000, signal => findManualMatches({
+    ...parsed, name: record.name, setId
+  }, language, signal), control.signal).catch(() => []);
+  if (control.signal.aborted || revision !== photoRevision || matches.length !== 1) return false;
+  showCandidates([{ match: matches[0], language }]);
+  status('#scan-status', 'PSA certificate found. Confirm the printing below.');
+  return true;
+}
+
+async function searchSlabCertificate(cert) {
+  clearSearch();
+  const control = new AbortController();
+  searchControl = control;
+  const revision = photoRevision;
+  applySlabIdentity({ company: 'PSA', cert: { ...cert, company: 'PSA', source: 'manual lookup' } });
+  status('#scan-status', 'Checking the PSA certificate…');
+  if (await matchSlabCertificate(control, revision)) return;
+  if (control.signal.aborted || revision !== photoRevision) return;
+  status('#scan-status', 'Open the PSA certificate to check the details, or scan the front of the slab to find the card.');
 }
 
 async function refreshCard(selected, language) {
@@ -486,10 +607,14 @@ $('#search-form').onsubmit = event => {
   event.preventDefault();
   photoRevision++;
   status('#scan-status', '');
+  resetSlab();
   card = null;
   example = false;
   renderResult();
-  search($('#query').value);
+  const query = $('#query').value.trim();
+  const cert = kind === 'slab' ? parseSlabCode(query.replace(/^PSA(?:\s+CERT)?\s*#?\s*/i, '')) : null;
+  if (cert) searchSlabCertificate(cert);
+  else search(query);
 };
 
 function getOcr() {
@@ -572,6 +697,7 @@ async function scanPhoto() {
   $('#retry-photo').disabled = true;
   card = null;
   example = false;
+  resetSlab();
   renderResult();
   status('#scan-status', 'Preparing the scanner…');
   drawPhoto($('#photo-preview'), adjusted ?? source, 480);
@@ -580,12 +706,28 @@ async function scanPhoto() {
   let timeout;
   const stopped = new Promise(resolve => control.signal.addEventListener('abort', resolve, { once: true }));
   try {
-    const tesseract = await Promise.race([getOcr(), stopped]);
-    if (control.signal.aborted) return;
     const canvases = adjusted ? [adjusted] : cardFrames(source, slab);
     if (!adjusted && corners && validCorners(corners)) {
       canvases.splice(canvases.length - 1, 0, rectifyPhoto(source, corners, slab, .045));
     }
+    let code = null;
+    let triedCert = '';
+    const matchCertificate = async () => {
+      if (slabCert?.company !== 'PSA' || slabCert.number === triedCert) return false;
+      triedCert = slabCert.number;
+      return matchSlabCertificate(control, revision);
+    };
+    if (slab) {
+      status('#scan-status', 'Reading the slab barcode…');
+      code = await Promise.race([scanSlabCode(adjusted ?? source, canvases[0]), stopped]);
+      if (control.signal.aborted) return;
+      if (code?.company) {
+        applySlabIdentity({ company: code.company, cert: code });
+        if (await matchCertificate()) return;
+      }
+    }
+    const tesseract = await Promise.race([getOcr(), stopped]);
+    if (control.signal.aborted) return;
     let failOcr;
     const ocrFailure = new Promise((_, reject) => {
       failOcr = reason => reject(new Error(String(reason)));
@@ -611,9 +753,14 @@ async function scanPhoto() {
       status('#scan-status', index ? 'Checking another view of the photo…' : 'Reading the card name and collector number…');
       status('#search-status', '');
       timeout = setTimeout(() => failOcr('OCR timed out'), 30000);
-      const found = await Promise.race([readCard(worker, canvas, slab), ocrFailure, stopped]);
+      const found = await Promise.race([readCard(worker, canvas, slab, code, adjusted ?? source), ocrFailure, stopped]);
       clearTimeout(timeout);
       if (control.signal.aborted) return;
+      if (slab) {
+        applySlabIdentity(found.slabIdentity);
+        if (await matchCertificate()) return;
+        if (control.signal.aborted) return;
+      }
       const query = $('#query');
       if (!index && found.number && (!query.value || query.value === query.dataset.photoNumber)) {
         const number = found.denominator ? found.number + '/' + found.denominator : found.number;
@@ -627,20 +774,21 @@ async function scanPhoto() {
       });
       if (revision !== photoRevision || control.signal.aborted) return;
       if (ranked?.plausible) {
-        if (found.grade) grade = found.grade;
         showCandidates(ranked.candidates, ranked.likely);
         return status('#scan-status', 'Photo scanned. Confirm the card and its language below.' +
-          (slab ? (found.grade ? ' Check the grader and grade against the label.' :
-            ' Set the grader and grade using the slab label.') : ''));
+          (slab ? (grade.company && grade.score ? ' Check the grader and grade against the label.' :
+            ' Select the grader and grade after confirming the card.') : ''));
       }
-      if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = { ...ranked, grade: found.grade };
+      if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = ranked;
     }
     if (fallback) {
-      if (fallback.grade) grade = fallback.grade;
       showCandidates(fallback.candidates);
       return status('#scan-status', 'Check the suggested cards below. If none match, adjust the photo and scan again.');
     }
     status('#search-status', '');
+    if (slab && verificationUrl(slabCert)) {
+      return status('#scan-status', 'PSA cert read. Scan the front of the slab to match the card, or open the PSA certificate.');
+    }
     if (catalogFailed) return status('#scan-status', 'The card catalogs did not respond. Use Retry scan to check the same photo again.');
     status('#scan-status', 'No card match. Adjust the photo to the card’s corners, retake it in even light, or look up the name or number.');
   } catch {
@@ -680,6 +828,9 @@ cameraButton.onclick = async () => {
   const request = ++cameraRequest;
   captureButton.disabled = true;
   cameraGuide.classList.toggle('slab', kind === 'slab');
+  $('#camera-hint').textContent = kind === 'slab'
+    ? 'Fit the whole slab in the frame and keep the label and barcode sharp.'
+    : 'Keep all four corners inside the guide. Hold steady and tilt slightly if there’s glare.';
   cameraDialog.showModal();
   status('#camera-status', 'Allow camera access to see the live preview.');
   try {

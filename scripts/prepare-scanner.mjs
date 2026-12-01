@@ -11,7 +11,9 @@ const files = {
   '@tesseract.js-data/jpn/4.0.0_best_int/jpn.traineddata.gz': 'jpn.traineddata.gz',
   'tesseract.js-core/LICENSE': 'tesseract-LICENSE.txt',
   'heic-to/dist/heic-to.js': 'heic-to.js',
-  'heic-to/LICENSE': 'heic-to-LICENSE.txt'
+  'heic-to/LICENSE': 'heic-to-LICENSE.txt',
+  '@zxing/library/umd/index.min.js': 'zxing.min.js',
+  '@zxing/library/LICENSE': 'zxing-LICENSE.txt'
 };
 
 await mkdir(assets, { recursive: true });
@@ -27,5 +29,8 @@ await writeFile(new URL('sources.txt', assets), [
   'https://registry.npmjs.org/heic-to/-/heic-to-1.6.7.tgz',
   'https://github.com/hoppergee/heic-to',
   'https://github.com/strukturag/libheif',
+  '',
+  'ZXing JS 0.21.3 (Apache-2.0)',
+  'https://github.com/zxing-js/library',
   ''
 ].join('\n'));

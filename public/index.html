@@ -105,7 +105,7 @@
         <input type="file" accept="image/*" id="upload" hidden>
         <dialog id="camera-dialog" aria-labelledby="camera-title">
           <h2 id="camera-title">Frame the card</h2>
-          <p class="meta">Keep all four corners inside the guide. Hold steady and tilt slightly if there’s glare.</p>
+          <p class="meta" id="camera-hint">Keep all four corners inside the guide. Hold steady and tilt slightly if there’s glare.</p>
           <div class="camera-stage">
             <video id="camera-video" autoplay muted playsinline></video>
             <div id="camera-guide" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -129,10 +129,15 @@
           <button class="primary photo-alternative" id="scan-crop" type="button">Scan adjusted photo</button>
         </dialog>
         <p id="scan-status" class="status" role="status" hidden></p>
+        <div id="slab-readout" class="slab-readout" hidden>
+          <strong id="slab-cert-number"></strong>
+          <p id="slab-cert-source" class="meta"></p>
+          <a id="verify-slab" target="_blank" rel="noopener noreferrer" hidden>Open PSA certificate</a>
+        </div>
         <div id="photo-actions" class="actions" hidden><button class="outline" id="adjust-photo" type="button">Adjust photo</button><button class="outline" id="retry-photo" type="button">Retry scan</button></div>
         <form id="search-form">
           <div class="search-heading">
-            <label for="query">Search by name or number</label>
+            <label for="query" id="query-label">Search by name or number</label>
             <div class="segmented" role="group" aria-label="Search language"><button type="button" data-lang="en" aria-pressed="true">English</button><button type="button" data-lang="ja" aria-pressed="false">Japanese</button></div>
           </div>
           <div class="search-row"><input id="query" type="search" placeholder="e.g. Umbreon VMAX 215/203" required><button class="outline" type="submit">Search</button></div>

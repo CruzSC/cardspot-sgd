@@ -1,4 +1,5 @@
 import { artUrl, parseQuery, withRequestTimeout } from './data.js';
+import { readSlabIdentity } from './slab.js';
 
 function cropped(canvas, [left, top, width, height], threshold) {
   const crop = document.createElement('canvas');
@@ -40,24 +41,29 @@ function titleWords(text, language) {
     .sort((a, b) => b.length - a.length).slice(0, 3);
 }
 
-export async function readCard(worker, canvas, slab) {
+export async function readCard(worker, canvas, slab, code = null, original = canvas) {
   await worker.setParameters({ tessedit_pageseg_mode: '11' });
   const { data } = await worker.recognize(canvas);
   const text = data.text.normalize('NFKC');
-  let grade = null;
+  let slabIdentity = null;
   let labelText = '';
   if (slab) {
     await worker.setParameters({ tessedit_pageseg_mode: '6' });
-    const { data: label } = await worker.recognize(cropped(canvas, [.06, .02, .88, .21], 0));
+    const { data: label } = await worker.recognize(cropped(canvas, [.06, .02, .88, .25], 0));
     labelText = label.text.normalize('NFKC') + '\n' + text.split('\n').filter(line => line.trim()).slice(0, 12).join('\n');
-    const company = labelText.match(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\b/i)?.[1];
-    const direct = [labelText, text].map(value =>
-      value.match(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*[:.-]?\s*(10|[1-9](?:\.5)?)\b/i)
-    ).find(Boolean);
-    const score = labelText.match(/\b(?:GEM\s*(?:MINT|MT)|PRISTINE|MINT|NM[- ]?MT|EX[- ]?MT)\s*(10|[1-9](?:\.5)?)\b/i)?.[1] ??
-      labelText.match(/\bGEM\s*(?:MINT|MT)\b[\s\S]{0,24}?\b(10)\b/i)?.[1];
-    if (direct) grade = { company: direct[1].toUpperCase(), score: direct[2] };
-    else if (company && score) grade = { company: company.toUpperCase(), score };
+    slabIdentity = readSlabIdentity(labelText, code);
+    if (slabIdentity.company && !slabIdentity.score) {
+      const areas = [[canvas, [.59, .02, .34, .26]], [original, [.54, .04, .44, .28]]];
+      for (const [image, area] of areas) {
+        const { data: gradeColumn } = await worker.recognize(cropped(image, area, 0));
+        const read = readSlabIdentity(slabIdentity.company + '\n' + gradeColumn.text.normalize('NFKC'), code);
+        if (read.score) {
+          slabIdentity.score = read.score;
+          slabIdentity.tier ||= read.tier;
+          break;
+        }
+      }
+    }
   }
   const earlyText = text.split('\n').filter(line => line.trim()).slice(0, 10);
   const titles = [];
@@ -104,7 +110,7 @@ export async function readCard(worker, canvas, slab) {
   const set = (labelText + '\n' + footerText).match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0]?.toLowerCase();
   const languageHint = japaneseNumber || /\b(?:JAPANESE|JPN|JP)\b/i.test(labelText) ? 'ja' :
     /\b(?:ENGLISH|ENG)\b/i.test(labelText) ? 'en' : '';
-  return { number, denominator: identity?.denominator, set, languageHint, grade, words };
+  return { number, denominator: identity?.denominator, set, languageHint, slabIdentity, words };
 }
 
 function fingerprint(image, segment = [0, 0, 1, 1]) {

@@ -119,6 +119,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
 #search-form { padding-top: 15px; border-top: 1px solid var(--line); }
 #query { scroll-margin: 90px 0; }
 .status { margin-top: 12px; color: var(--muted); font-size: .875rem; line-height: 1.45; }
+.slab-readout { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); overflow-wrap: anywhere; }
+.slab-readout a { font-size: .88rem; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
 .identity { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 17px; padding: 16px; border-radius: 15px; background: var(--raised); }
 .art { width: 82px; aspect-ratio: 600/825; border-radius: 7px; object-fit: contain; background: var(--inset); }
