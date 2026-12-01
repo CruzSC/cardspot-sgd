@@ -50,6 +50,7 @@ function clearSearch() {
   status('#search-status', '');
 }
 function tabs(tab) {
+  const changed = $('#' + tab).hidden;
   for (const key of ['scan', 'collection']) $('#' + key).hidden = key !== tab;
   for (const button of $$('[data-tab]')) {
     const active = button.dataset.tab === tab;
@@ -57,6 +58,7 @@ function tabs(tab) {
     button.classList.toggle('active', active);
   }
   if (tab === 'collection') renderCollection();
+  if (changed) window.scrollTo(0, 0);
 }
 for (const button of $$('[data-tab]')) button.onclick = () => tabs(button.dataset.tab);
 
@@ -140,12 +142,14 @@ function currentQuotes() {
 }
 function tcgPriceDetails({ variants, updated }) {
   if (!variants.length) return '';
-  return '<div class="price-details"><p class="meta">Market price summarizes recent sales. Listing prices are seller asking prices.' +
-    (updated ? ' Feed updated ' + escape(updated) + '.' : '') + '</p>' +
+  return '<div class="price-details">' +
     variants.map(({ label, metrics }) => '<section class="printing-prices"><h4>' + escape(label) + '</h4>' +
       '<dl class="price-grid">' + metrics.map(price =>
-        '<div><dt class="meta">' + escape(price.label) + '</dt><dd>' + priceNode(price) + '</dd></div>'
-      ).join('') + '</dl></section>').join('') + '</div>';
+        '<div' + (price.label === 'Market price' ? ' class="market-metric"' : '') + '><dt class="meta">' +
+        escape(price.label) + '</dt><dd>' + priceNode(price) + '</dd></div>'
+      ).join('') + '</dl></section>').join('') +
+    '<p class="meta price-note">Market price summarizes recent sales. Listing prices are seller asking prices.' +
+    (updated ? ' Feed updated ' + escape(updated) + '.' : '') + '</p></div>';
 }
 
 function soldComparisons(source, key, variants) {
@@ -295,10 +299,11 @@ function renderResult() {
 function renderCollection() {
   $('#collection-count').textContent = collection.length + (collection.length === 1 ? ' card' : ' cards');
   const list = $('#saved');
-  list.innerHTML = collection.length ? collection.map(item => '<div class="saved-row">' + image(item.card) +
-    '<div><strong>' + escape(item.card.name) + '</strong><p class="meta">' + escape(identityText(item.card, item.lang)) + ' · ' +
+  list.innerHTML = collection.length ? collection.map(item => '<article class="saved-row"><div class="saved-art">' + image(item.card) + '</div>' +
+    '<div class="saved-card-info"><h3>' + escape(item.card.name) + '</h3><p class="meta">' + escape(identityText(item.card, item.lang)) + ' · ' +
     escape(item.kind === 'slab' ? item.grade.company + ' ' + item.grade.score : 'Raw') + '</p></div>' +
-    '<button class="outline" data-open="' + escape(item.key) + '">Open</button><button class="outline" data-remove="' + escape(item.key) + '">Remove</button></div>').join('')
+    '<div class="saved-actions"><button class="outline" data-open="' + escape(item.key) + '">Open</button>' +
+    '<button class="outline" data-remove="' + escape(item.key) + '">Remove</button></div></article>').join('')
     : '<p class="meta">Saved cards will appear here.</p>';
   for (const button of $$('[data-open]')) button.onclick = () => {
     const item = collection.find(entry => entry.key === button.dataset.open);
@@ -506,8 +511,8 @@ async function scan(file) {
   const photo = $('#photo-preview');
   photo.hidden = true;
   $('#viewfinder').hidden = false;
-  $('#capture-label').textContent = 'Drop a card photo here';
-  $('#capture-hint').textContent = 'Fill the frame with one card. Photos detect English and Japanese.';
+  $('#capture-label').textContent = 'Frame one card';
+  $('#capture-hint').textContent = 'English and Japanese are detected automatically.';
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = URL.createObjectURL(file);
   photo.src = photoUrl;
@@ -599,6 +604,11 @@ for (const id of ['camera', 'upload']) $('#' + id).onchange = event => {
   event.target.value = '';
 };
 $('#upload-button').onclick = () => $('#upload').click();
+$('#lookup-button').onclick = () => {
+  const query = $('#query');
+  query.focus({ preventScroll: true });
+  query.scrollIntoView({ block: 'center' });
+};
 const cameraButton = $('#camera-button');
 const cameraDialog = $('#camera-dialog');
 const cameraVideo = $('#camera-video');
