@@ -1,9 +1,15 @@
 export const catalog = 'https://api.tcgdex.net/v2';
 export const sample = {
-  id: 'sv03.5-199', name: 'Charizard ex', localId: '199', image: '',
-  set: { name: '151', cardCount: { official: 165 } }
+  id: 'swsh7-215', name: 'Umbreon VMAX', localId: '215',
+  set: { id: 'swsh7', name: 'Evolving Skies', cardCount: { official: 203 } },
+  variants_detailed: [{ thirdParty: { tcgplayer: 246723 } }]
 };
 export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
+const priceChartingPages = {
+  'en:swsh7-215': 'pokemon-evolving-skies/umbreon-vmax-215',
+  'en:sv03.5-199': 'pokemon-scarlet-%26-violet-151/charizard-ex-199',
+  'ja:sv2a-201': 'pokemon-japanese-scarlet-%26-violet-151/charizard-ex-201'
+};
 
 export function tcgProductId(card) {
   return Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
@@ -50,7 +56,7 @@ export function identityText(card, lang) {
 }
 
 export function artUrl(card, quality = 'low') {
-  if (card.id === sample.id) return './charizard.webp';
+  if (card.id === sample.id) return './umbreon-vmax.webp';
   let url;
   try { url = card.image && new URL(card.image); } catch { return ''; }
   return url?.hostname === 'assets.tcgdex.net' && url.protocol === 'https:' ? url.href + '/' + quality + '.webp' : '';
@@ -64,8 +70,7 @@ export function marketSources(card, lang, kind, grade) {
   const japanese151 = lang === 'ja' && card.id.toLowerCase().startsWith('sv2a-');
   const chartQuery = lang === 'ja' ? ['Pokémon', 'Japanese', japanese151 ? 'Scarlet Violet 151' : card.set?.id || chartSet, '#' + card.localId].join(' ') :
     [card.name, chartSet, '#' + card.localId].join(' ');
-  const chartPage = card.id === sample.id && lang === 'en' ? 'pokemon-scarlet-%26-violet-151/charizard-ex-199' :
-    japanese151 && card.localId === '201' ? 'pokemon-japanese-scarlet-%26-violet-151/charizard-ex-201' : '';
+  const chartPage = priceChartingPages[lang + ':' + card.id.toLowerCase()];
   const priceCharting = {
     id: 'pc', name: 'PriceCharting', note: 'Price guide and past sales by grade',
     linkText: 'Open PriceCharting guide & sales',

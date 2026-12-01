@@ -81,7 +81,7 @@ function setLang(value) {
   example = false;
   clearSearch();
   status('#scan-status', '');
-  $('#query').placeholder = lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. Charizard ex 199/165';
+  $('#query').placeholder = lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. ' + sample.name + ' ' + collectorNumber(sample);
   for (const button of $$('[data-lang]')) button.setAttribute('aria-pressed', button.dataset.lang === lang);
   renderResult();
 }
