@@ -131,6 +131,10 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .source .value { text-align: right; max-width: 42%; }
 .source .value b { font-size: 1.12rem; font-variant-numeric: tabular-nums; }
 .source a, .quiet { font-size: .875rem; font-weight: 700; }
+.market-listings { margin: 4px 0 12px; padding: 0; list-style: none; }
+.market-listings li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 10px; border-radius: 8px; background: var(--raised); margin-top: 5px; }
+.market-listings a { overflow-wrap: anywhere; }
+.market-listings li > div:last-child { text-align: right; }
 .price-details { padding: 10px 0; }
 .price-note { margin-top: 9px; }
 .printing-prices { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--raised); }

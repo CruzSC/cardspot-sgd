@@ -26,6 +26,7 @@ async function yuyutei(name, set, number) {
 async function snkrdunk(name, set, number) {
   const url = 'https://snkrdunk.com/search?keywords=' + encodeURIComponent(set + ' ' + number);
   const html = await page(url);
+  const listings = new Map();
   for (const match of html.matchAll(/<a\b([^>]*\baria-label="[^"]+"[^>]*)>/g)) {
     const attrs = match[1];
     const label = attrs.match(/aria-label="([^"]+)"/)?.[1];
@@ -33,11 +34,18 @@ async function snkrdunk(name, set, number) {
     if (!label || !product) continue;
     const id = label.match(/\[([^\s\]]+)\s+([^\]]+)\]/);
     if (!id || normalizedSet(id[1]) !== normalizedSet(set) || normalize(id[2]) !== normalize(number)) continue;
-    if (!normalize(label).startsWith(normalize(name)) || /PSA|CGC|BGS|英語版/i.test(label)) continue;
+    const title = label.slice(0, id.index).trim();
+    const titleName = title.replace(/^[A-D]\s*(?=[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/u, '');
+    if (!normalize(titleName).startsWith(normalize(name)) || /PSA|CGC|BGS|ARS|英語版/i.test(label)) continue;
     const amount = Number(label.match(/[¥￥]\s*([\d,]+)\s*$/)?.[1].replace(/,/g, ''));
-    if (amount > 0) return { amount, currency: 'JPY', label: 'Marketplace asking price', url: new URL(product, 'https://snkrdunk.com').href };
+    const listingUrl = new URL(product, 'https://snkrdunk.com').href;
+    if (amount > 0 && !listings.has(listingUrl)) {
+      listings.set(listingUrl, { amount, currency: 'JPY', label: 'Active asking price',
+        title, url: listingUrl });
+    }
+    if (listings.size === 3) break;
   }
-  return null;
+  return [...listings.values()];
 }
 
 export default async function handler(req, res) {
@@ -48,8 +56,10 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Card details required' });
   }
   const [yyt, snkr] = await Promise.allSettled([yuyutei(name,set,number), snkrdunk(name,set,number)]);
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=600');
-  res.json(Object.fromEntries([['yyt', yyt], ['snkr', snkr]].map(([id, result]) => [
-    id, result.status === 'fulfilled' ? { price: result.value } : { unavailable: true }
-  ])));
+  res.setHeader('Cache-Control', [yyt, snkr].every(result => result.status === 'fulfilled')
+    ? 'public, max-age=0, s-maxage=600' : 'no-store');
+  res.json({
+    yyt: yyt.status === 'fulfilled' ? { price: yyt.value } : { status: 'unavailable' },
+    snkr: snkr.status === 'fulfilled' ? { listings: snkr.value } : { status: 'unavailable' }
+  });
 }

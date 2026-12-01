@@ -135,22 +135,20 @@ function options(values, current) {
   return values.map(value => '<option' + (value === current ? ' selected' : '') + '>' + escape(value) + '</option>').join('');
 }
 function currentQuotes() {
-  if (lang === 'en') {
-    const key = itemKey();
-    if (!marketQuotes.has(key)) {
-      const query = new URLSearchParams({ id: card.id });
-      if (kind === 'slab') query.set('grade', grade.company + ' ' + grade.score);
-      marketQuotes.set(key, { loading: true });
-      json('./api/market-prices?' + query).then(result => {
-        marketQuotes.set(key, result);
-      }).catch(() => {
-        const failed = { status: 'unavailable' };
-        marketQuotes.set(key, { tcg: failed, pc: failed, ebay: failed });
-      }).finally(() => { if (card && itemKey() === key) renderResult(); });
-    }
-    return marketQuotes.get(key);
+  const key = itemKey();
+  if (!marketQuotes.has(key)) {
+    const query = new URLSearchParams({ id: card.id, lang });
+    if (kind === 'slab') query.set('grade', grade.company + ' ' + grade.score);
+    marketQuotes.set(key, { loading: true });
+    json('./api/market-prices?' + query).then(result => {
+      marketQuotes.set(key, result);
+    }).catch(() => {
+      const failed = { status: 'unavailable' };
+      marketQuotes.set(key, { tcg: failed, ebay: failed });
+    }).finally(() => { if (card && itemKey() === key) renderResult(); });
   }
-  if (lang !== 'ja' || kind !== 'raw' || !card.set?.id || !collectorNumber(card).includes('/')) return null;
+  const market = marketQuotes.get(key);
+  if (lang !== 'ja' || kind !== 'raw' || !card.set?.id || !collectorNumber(card).includes('/')) return market;
   if (!quotes.has(card.id)) {
     const id = card.id;
     const query = new URLSearchParams({ name: card.name, set: card.set.id, number: collectorNumber(card) });
@@ -158,10 +156,11 @@ function currentQuotes() {
     json('./api/japanese-prices?' + query).then(result => {
       quotes.set(id, result);
     }).catch(() => {
-      quotes.set(id, { yyt: { unavailable: true }, snkr: { unavailable: true } });
+      quotes.set(id, { yyt: { status: 'unavailable' }, snkr: { status: 'unavailable' } });
     }).finally(() => { if (card?.id === id && lang === 'ja' && kind === 'raw') renderResult(); });
   }
-  return quotes.get(card.id);
+  const local = quotes.get(card.id);
+  return { ...market, yyt: local.yyt, snkr: local.snkr, loadingLocal: local.loading };
 }
 function tcgPriceDetails({ variants, updated }, live) {
   const rows = live?.tcg?.rows ?? [];
@@ -198,20 +197,24 @@ function sourceRow(source, live) {
   const details = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live) : '';
   const price = quote?.price;
   const ebay = source.id === 'ebay';
-  const checking = live?.loading && (lang === 'en' ? ['pc', 'ebay'] : ['yyt', 'snkr']).includes(source.id);
+  const checking = ebay ? live?.loading : live?.loadingLocal && ['yyt', 'snkr'].includes(source.id);
+  const listings = quote?.listings ?? [];
   const missing = checking ? 'Checking price…' :
-    quote?.status === 'not-configured' ? (ebay ? 'Completed-sale feed unavailable' : 'PriceCharting feed unavailable') :
+    quote?.status === 'not-configured' ? 'In-app feed unavailable' :
     quote?.status === 'unavailable' ? 'Price feed temporarily unavailable' :
-    quote?.status === 'no-match' ? (ebay ? 'No verified recent sale' : 'No exact price found') :
-    quote?.status === 'grade-unavailable' ? 'Price for this grade is on the guide' : '';
+    quote && !price && !listings.length ? 'No verified price found' : '';
   const value = price ? '<div class="value"><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) +
     (ebay && price.url ? '<a target="_blank" rel="noopener noreferrer" href="' + escape(price.url) + '">View this sale</a>' : '') + '</div>' :
     missing ? '<span class="meta value">' + missing + '</span>' : '';
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
     '</div><a target="_blank" rel="noopener noreferrer" href="' + escape((!ebay && price?.url) || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
+    (source.activeUrl ? '<br><a target="_blank" rel="noopener noreferrer" href="' + escape(source.activeUrl) + '">Browse active eBay listings</a>' : '') +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
-    '</div>' + value + '</div>' + details;
+    '</div>' + value + '</div>' + details +
+    (listings.length ? '<ul class="market-listings">' + listings.map(listing =>
+      '<li><div><a target="_blank" rel="noopener noreferrer" href="' + escape(listing.url) + '">' + escape(listing.title) +
+      '</a><div class="meta">' + escape(listing.label) + '</div></div>' + priceNode(listing) + '</li>').join('') + '</ul>' : '');
 }
 
 function renderResult() {
@@ -339,36 +342,74 @@ const nameKey = value => value.normalize('NFKC').toLowerCase()
   .replace(/[^\p{L}\p{N}]/gu, '');
 
 function lookupQuery(raw) {
-  const clean = raw.normalize('NFKC').trim().replace(/^#\s*/, '');
+  const input = raw.normalize('NFKC').trim();
+  const language = /(?:^|\s)(Japanese|JPN|English|ENG)(?=\s|$)/i.exec(input)?.[1].toLowerCase();
+  const preferred = language ? (language.startsWith('j') ? 'ja' : 'en') :
+    /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(input) ? 'ja' : lang;
+  const clean = input.replace(/(?:^|\s)(?:Japanese|JPN|English|ENG)(?=\s|$)/ig, ' ')
+    .trim().replace(/\b(?:no|number)\.?(?=\s*#?\d)/ig, '').replace(/^#\s*/, '').trim();
+  const direct = /^([a-z]+[0-9][a-z\d.]*|svp|swshp|xyp|smp)-([a-z]{0,5}\d{1,4}|[bgr])$/i.exec(clean);
+  const context = { preferred, explicitLanguage: !!language };
+  if (direct) return { ...context, name: '', number: direct[2], denominator: '', setId: direct[1] };
   const parsed = parseQuery(clean);
-  if (parsed.number) return parsed;
-  const combined = clean.match(/^(.+?)\s+#?([A-Z]{0,5}\d{1,4})$/i);
-  return combined ? { name: combined[1], number: combined[2], denominator: '' } : parsed;
+  if (parsed.number) return { ...context, ...parsed };
+  const trailing = /^(.+?)\s+#?([A-Z]{0,5}\d{1,4})$/i.exec(clean);
+  const leading = /^([A-Z]{0,5}\d{1,4})\s+(.+)$/i.exec(clean);
+  if (trailing || leading) return { ...context, name: trailing?.[1] ?? leading[2], number: trailing?.[2] ?? leading[1], denominator: '' };
+  return { ...context, ...parsed };
 }
 
-async function findManualMatches({ name, number, denominator }, language, signal) {
-  const title = nameKey(name);
+const setWords = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
+
+function splitSet(name, sets) {
+  const text = setWords(name);
+  const aliases = sets.flatMap(set => [set.id, set.name, set.id === 'sv03.5' ? 'scarlet violet 151' : '']
+    .filter(Boolean).map(alias => ({ set, alias: setWords(alias) })))
+    .sort((a, b) => b.alias.length - a.alias.length);
+  for (const { alias, set } of aliases) {
+    if (text === alias) return { set, name: '' };
+    if (text.startsWith(alias + ' ')) return { set, name: text.slice(alias.length + 1) };
+    if (text.endsWith(' ' + alias)) return { set, name: text.slice(0, -alias.length - 1) };
+  }
+  return { name };
+}
+
+async function japaneseName(name, signal) {
+  const match = /^([a-z][a-z .'-]*?)(?:[ -]?(vmax|vstar|break|gx|ex|v))?$/i.exec(name);
+  if (!match) return '';
+  const slug = setWords(match[1]).replace(/[ .]+/g, '-');
+  if (!slug) return '';
+  return withRequestTimeout(2500, async limited => {
+    const species = await json('https://pokeapi.co/api/v2/pokemon-species/' + encodeURIComponent(slug), limited);
+    const translated = species.names?.find(row => row.language.name === 'ja')?.name;
+    return translated ? translated + (match[2] ?? '') : '';
+  }, signal).catch(() => '');
+}
+
+async function findManualMatches({ name, number, denominator, setId }, language, signal) {
+  const sets = await json(catalog + '/' + language + '/sets', signal);
+  const bySet = new Map(sets.map(set => [set.id.toLowerCase(), set]));
+  const namedSet = setId ? { set: bySet.get(setId.toLowerCase()), name } : splitSet(name, sets);
+  if (setId && !namedSet.set) return [];
+  const originalName = namedSet.name;
+  const translated = language === 'ja' && originalName ? await japaneseName(originalName, signal) : '';
+  const titles = [...new Set([nameKey(originalName), nameKey(translated)].filter(Boolean))];
+  name = translated || originalName;
   const anchor = (name.match(/[\p{L}\p{N}]+/gu) ?? []).sort((a, b) => b.length - a.length)[0];
-  if (!number && !anchor) return [];
-  const [cards, sets] = await Promise.all([
-    catalogMatches(number ? { number } : { name: anchor }, language, signal),
-    number ? json(catalog + '/' + language + '/sets', signal).catch(error => {
-      if (denominator) throw error;
-      return [];
-    }) : []
-  ]);
-  const bySet = new Map(sets.map(set => [set.id, set]));
+  if (!number && !anchor && !namedSet.set) return [];
+  const cards = namedSet.set ? (await json(catalog + '/' + language + '/sets/' + encodeURIComponent(namedSet.set.id), signal)).cards ?? [] :
+    await catalogMatches(number ? { number } : { name: anchor }, language, signal);
   return cards.flatMap(match => {
     if ((number && numberKey(match.localId) !== numberKey(number)) ||
-        (title && !nameKey(match.name).includes(title))) return [];
-    const set = match.set || bySet.get(match.id.slice(0, -(String(match.localId).length + 1)));
+        (titles.length && !titles.some(title => nameKey(match.name).includes(title)))) return [];
+    const set = match.set || namedSet.set || bySet.get(match.id.slice(0, -(String(match.localId).length + 1)).toLowerCase());
     const printing = set ? { ...match, set } : match;
     const printedTotal = collectorNumber(printing).split('/')[1];
     const gallery = /^(TG|GG)\d+$/i.exec(match.localId)?.[1];
     if (denominator && numberKey(printedTotal) !== numberKey(denominator) &&
         !(gallery && printedTotal && numberKey(gallery + printedTotal) === numberKey(denominator))) return [];
     return [printing];
-  }).sort((a, b) => Number(nameKey(b.name) === title) - Number(nameKey(a.name) === title));
+  }).sort((a, b) => Number(titles.includes(nameKey(b.name))) - Number(titles.includes(nameKey(a.name))));
 }
 
 async function search(raw) {
@@ -377,16 +418,22 @@ async function search(raw) {
   if (!parsed.number && !parsed.name) return;
   const control = new AbortController();
   searchControl = control;
-  const language = lang;
   status('#search-status', 'Searching the card catalog…');
   try {
-    const matches = await withRequestTimeout(11000, signal => findManualMatches(parsed, language, signal), control.signal);
+    const candidates = await withRequestTimeout(11000, async signal => {
+      const alternate = parsed.preferred === 'ja' ? 'en' : 'ja';
+      for (const language of parsed.explicitLanguage ? [parsed.preferred] : [parsed.preferred, alternate]) {
+        const matches = await findManualMatches(parsed, language, signal);
+        if (matches.length) return matches.map(match => ({ match, language }));
+      }
+      return [];
+    }, control.signal);
     if (control.signal.aborted) return;
-    if (!matches.length) {
+    if (!candidates.length) {
       status('#search-status', 'No matches. Check the spelling and the full number printed on the card.');
       return;
     }
-    showCandidates(matches.map(match => ({ match, language })));
+    showCandidates(candidates);
   } catch {
     if (!control.signal.aborted) status('#search-status', 'The catalog did not respond. Try your search again.');
   }

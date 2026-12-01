@@ -5,12 +5,6 @@ export const sample = {
   variants_detailed: [{ thirdParty: { tcgplayer: 246723 } }]
 };
 export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
-const priceChartingPages = {
-  'en:swsh7-215': 'pokemon-evolving-skies/umbreon-vmax-215',
-  'en:xy9-123': 'pokemon-breakpoint/gyarados-ex-123',
-  'en:sv03.5-199': 'pokemon-scarlet-%26-violet-151/charizard-ex-199',
-  'ja:sv2a-201': 'pokemon-japanese-scarlet-%26-violet-151/charizard-ex-201'
-};
 
 export function tcgProductId(card) {
   return Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
@@ -63,47 +57,40 @@ export function artUrl(card, quality = 'low') {
   return url?.hostname === 'assets.tcgdex.net' && url.protocol === 'https:' ? url.href + '/' + quality + '.webp' : '';
 }
 
+export function ebayKeywords(card, lang, grade = '') {
+  const number = collectorNumber(card);
+  const set = card.set?.id || card.id.slice(0, -(String(card.localId).length + 1));
+  const englishSet = set.toLowerCase() === 'sv03.5' ? 'Scarlet & Violet 151' : cardSet(card);
+  const query = lang === 'ja' ? ['Pokemon', 'Japanese', set, number] : [card.name, englishSet, number];
+  return [...query, grade].filter(Boolean).join(' ');
+}
+
 export function marketSources(card, lang, kind, grade) {
   const number = collectorNumber(card);
   const query = [card.name, cardSet(card), number].join(' ');
-  const chartSet = lang === 'en' && card.id.startsWith('sv03.5-') ? 'Scarlet & Violet 151' : cardSet(card);
   const product = tcgProductId(card);
-  const japanese151 = lang === 'ja' && card.id.toLowerCase().startsWith('sv2a-');
-  const chartQuery = lang === 'ja' ? ['Pokémon', 'Japanese', japanese151 ? 'Scarlet Violet 151' : card.set?.id || chartSet, '#' + card.localId].join(' ') :
-    [card.name, chartSet, '#' + card.localId].join(' ');
-  const chartPage = priceChartingPages[lang + ':' + card.id.toLowerCase()];
-  const priceCharting = {
-    id: 'pc', name: 'PriceCharting', note: 'Price guide and past sales by grade',
-    linkText: 'Open PriceCharting guide & sales',
-    url: chartPage
-      ? 'https://www.pricecharting.com/game/' + chartPage
-      : 'https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(chartQuery)
-  };
-  const ebayCard = lang === 'ja' ? ['Pokémon', 'Japanese', card.set?.id || cardSet(card), number].join(' ') :
-    [card.name, chartSet, number].join(' ');
-  const ebayQuery = [ebayCard, kind === 'slab' ? grade : '-PSA -CGC -BGS -SGC -TAG -slab',
+  const ebayCard = ebayKeywords(card, lang, kind === 'slab' ? grade : '');
+  const ebayQuery = [ebayCard, kind === 'slab' ? '' : '-PSA -CGC -BGS -SGC -TAG -slab',
     lang === 'en' ? '-Japanese -Korean -Chinese' : '-Korean -Chinese'].join(' ');
   const ebay = {
     id: 'ebay', name: 'eBay', note: 'Sold listings, newest first',
     linkText: 'Open eBay sold listings',
+    activeUrl: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({ _nkw: ebayQuery, _sacat: '183454' }),
     url: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({
       _nkw: ebayQuery, LH_Sold: '1', LH_Complete: '1', _sop: '13'
     })
   };
   if (kind === 'slab') {
-    const gradedQuery = [ebayCard, grade].filter(Boolean).join(' ');
     return [
       ebay,
-      priceCharting,
-      { id: 'alt', name: 'Alt', note: 'Graded-card market data', url: 'https://alt.xyz/', lookup: gradedQuery },
-      { id: 'ladder', name: 'Card Ladder', note: 'Sales history · Pro access may apply', url: 'https://app.cardladder.com/sales-history', lookup: gradedQuery }
+      { id: 'alt', name: 'Alt', note: 'Graded-card market data', url: 'https://alt.xyz/', lookup: ebayCard },
+      { id: 'ladder', name: 'Card Ladder', note: 'Sales history · Pro access may apply', url: 'https://app.cardladder.com/sales-history', lookup: ebayCard }
     ];
   }
   if (lang === 'ja') {
     return [
       ebay,
-      priceCharting,
-      { id: 'snkr', name: 'SNKRDUNK', note: 'Japanese listings and product sales history', url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent(card.name + ' ' + number) },
+      { id: 'snkr', name: 'SNKRDUNK', note: 'Japanese listings and product sales history', url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent((card.set?.id || '') + ' ' + number) },
       { id: 'yyt', name: 'YYT / Yuyutei', note: 'Japanese shop asking prices', url: 'https://yuyu-tei.jp/sell/poc/s/search?search_word=' + encodeURIComponent(number) }
     ];
   }
@@ -111,7 +98,6 @@ export function marketSources(card, lang, kind, grade) {
     { id: 'tcg', name: 'TCGplayer', note: 'Most recent sale and market price by condition on TCGplayer',
       linkText: product ? 'Open TCGplayer sales history' : 'Find this card on TCGplayer',
       url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
-    priceCharting,
     ebay
   ];
 }
