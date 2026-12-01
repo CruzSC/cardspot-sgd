@@ -43,6 +43,8 @@ function clearSearch() {
   searchControl?.abort();
   $('#retry-photo').disabled = false;
   $('#matches').hidden = true;
+  $('#other-matches').hidden = true;
+  $('#other-matches').setAttribute('aria-expanded', 'false');
   status('#search-status', '');
 }
 const pages = ['how-it-works', 'scan'];
@@ -78,15 +80,18 @@ openLinkedPage();
 
 function setLang(value) {
   if (lang === value) return;
-  lang = value;
+  updateLanguage(value);
   photoRevision++;
   card = null;
   example = false;
   clearSearch();
   status('#scan-status', '');
+  renderResult();
+}
+function updateLanguage(value) {
+  lang = value;
   updateSearchHint();
   for (const button of $$('[data-lang]')) button.setAttribute('aria-pressed', button.dataset.lang === lang);
-  renderResult();
 }
 function setKind(value) {
   if (kind === value) return;
@@ -352,8 +357,8 @@ async function matchSlabCertificate(control, revision) {
     ...parsed, name: record.name, setId
   }, language, signal), control.signal).catch(() => []);
   if (control.signal.aborted || revision !== photoRevision || matches.length !== 1) return false;
-  showCandidates([{ match: matches[0], language }]);
-  status('#scan-status', 'PSA certificate found. Confirm the printing below.');
+  showCandidates([{ match: matches[0], language }], false, true);
+  status('#scan-status', 'PSA certificate matched to a card. Check the printing in the result.');
   return true;
 }
 
@@ -396,9 +401,19 @@ async function catalogMatches(parsed, language, signal, limit) {
   return Array.isArray(matches) ? matches.filter(match => match.id && match.name) : [];
 }
 
-function showCandidates(matches, likely = false) {
+function selectMatch({ match, language }) {
+  updateLanguage(language);
+  card = match;
+  example = false;
+  renderResult();
+  const scan = $('#scan');
+  if (!scan.hidden && matchMedia('(max-width: 760px)').matches) $('#result-title').scrollIntoView({ block: 'center' });
+  refreshCard(match, language);
+}
+
+function showCandidates(matches, likely = false, auto = false) {
   const candidates = matches.slice(0, 30);
-  status('#search-status', likely ? 'Likely artwork match. Confirm its printing below.' :
+  status('#search-status', auto ? '' : likely ? 'Likely artwork match. Confirm its printing below.' :
     candidates.length === 1 ? '1 candidate. Confirm the printing below.' :
       (matches.length > 30 ? 'Showing the first 30 matches. Use the full card name and printed number to narrow the results.' : candidates.length + ' candidates. Check the artwork and set.'));
   $('#candidates').replaceChildren();
@@ -409,19 +424,23 @@ function showCandidates(matches, likely = false) {
     button.innerHTML = image(match) + '<span><strong>' + escape(match.name) + '</strong><br><span class="meta">' +
       escape(identityText(match, language)) + (likely && i === 0 ? ' · Likely match' : '') + '</span></span>';
     button.onclick = () => {
-      setLang(language);
-      card = match;
-      example = false;
-      $('#matches').hidden = true;
-      status('#search-status', '');
-      renderResult();
-      if (matchMedia('(max-width: 760px)').matches) $('#result-title').scrollIntoView({ block: 'center' });
-      refreshCard(match, language);
+      clearSearch();
+      selectMatch({ match, language });
     };
     $('#candidates').append(button);
   }
-  $('#matches').hidden = false;
+  $('#matches').hidden = auto;
+  $('#other-matches').hidden = !auto || candidates.length < 2;
+  $('#other-matches').setAttribute('aria-expanded', String(!auto));
+  if (auto) selectMatch(candidates[0]);
 }
+
+$('#other-matches').onclick = () => {
+  const panel = $('#matches');
+  panel.hidden = !panel.hidden;
+  $('#other-matches').setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) panel.scrollIntoView({ block: 'start' });
+};
 
 const katakanaWord = /^[\p{Script=Katakana}ー]{4,}$/u;
 
@@ -774,14 +793,18 @@ async function scanPhoto() {
       });
       if (revision !== photoRevision || control.signal.aborted) return;
       if (ranked?.plausible) {
-        showCandidates(ranked.candidates, ranked.likely);
-        return status('#scan-status', 'Photo scanned. Confirm the card and its language below.' +
+        if (!ranked.auto && ranked.language) updateLanguage(ranked.language);
+        showCandidates(ranked.candidates, ranked.likely, ranked.auto);
+        const language = ranked.candidates[0].language === 'ja' ? 'Japanese' : 'English';
+        return status('#scan-status', (ranked.auto ? language + ' card matched. Check the printing in the result.' :
+          'Photo scanned. Confirm the card and its language below.') +
           (slab ? (grade.company && grade.score ? ' Check the grader and grade against the label.' :
             ' Select the grader and grade after confirming the card.') : ''));
       }
       if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = ranked;
     }
     if (fallback) {
+      if (fallback.language) updateLanguage(fallback.language);
       showCandidates(fallback.candidates);
       return status('#scan-status', 'Check the suggested cards below. If none match, adjust the photo and scan again.');
     }
@@ -822,8 +845,14 @@ const captureButton = $('#capture-button');
 const cameraGuide = $('#camera-guide');
 let cameraRequest = 0;
 
+function prefersNativeCamera() {
+  const agent = navigator.userAgent;
+  return navigator.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(agent) ||
+    (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1);
+}
+
 cameraButton.onclick = async () => {
-  if (!navigator.mediaDevices?.getUserMedia || !cameraDialog.showModal) return $('#camera').click();
+  if (prefersNativeCamera() || !navigator.mediaDevices?.getUserMedia || !cameraDialog.showModal) return $('#camera').click();
   if (cameraDialog.open) return;
   const request = ++cameraRequest;
   captureButton.disabled = true;

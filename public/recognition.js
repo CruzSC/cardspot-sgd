@@ -174,10 +174,16 @@ export async function rankByArtwork(candidates, canvases, slab, controllerSignal
     .sort((a, b) => a.score - b.score);
   const first = ranked[0];
   const gap = (ranked[1]?.score ?? Infinity) - first.score;
+  const otherLanguage = ranked.find(row => row.candidate.language !== first.candidate.language);
+  const languageGap = (otherLanguage?.score ?? Infinity) - first.score;
   return {
     candidates: ranked.map(row => row.candidate),
     score: first.score,
     likely: first.distance < 38 && gap >= 3,
+    auto: (first.distance < 38 && gap >= 8) ||
+      (first.distance < 85 && first.candidate.evidence >= 15 && gap >= 16) ||
+      (first.candidate.evidence >= 36 && gap >= 14),
+    language: first.distance < 95 && first.candidate.evidence >= 10 && languageGap >= 14 ? first.candidate.language : '',
     plausible: first.distance < 65 || (first.distance < 85 && first.candidate.evidence >= 15) ||
       first.candidate.evidence >= 30,
     suggest: first.distance < 85 || (first.distance < 95 && first.candidate.evidence >= 7 && gap >= 12) ||
