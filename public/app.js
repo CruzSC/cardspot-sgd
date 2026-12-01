@@ -1,4 +1,4 @@
-import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, tcgPrices, withRequestTimeout } from './data.js';
+import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrame } from './card-frame.js';
 
@@ -28,6 +28,7 @@ let grade = { company: 'PSA', score: '10' };
 let card = sample;
 let example = true;
 let notes = read('notes', {});
+let sales = read('sales', {});
 let collection = read('collection', []);
 let rates = read('rates', {});
 let pending = {};
@@ -135,20 +136,57 @@ function currentQuotes() {
   }
   return quotes.get(card.id);
 }
+function tcgPriceDetails({ variants, updated }) {
+  if (!variants.length) return '';
+  return '<div class="price-details"><p class="meta">Market price summarizes recent sales. Listing prices are seller asking prices.' +
+    (updated ? ' Feed updated ' + escape(updated) + '.' : '') + '</p>' +
+    variants.map(({ label, metrics }) => '<section class="printing-prices"><h4>' + escape(label) + '</h4>' +
+      '<dl class="price-grid">' + metrics.map(price =>
+        '<div><dt class="meta">' + escape(price.label) + '</dt><dd>' + priceNode(price) + '</dd></div>'
+      ).join('') + '</dl></section>').join('') + '</div>';
+}
+
+function soldComparisons(source, key, variants) {
+  const entries = sales[key]?.[source.id] ?? [];
+  const rows = entries.map((sale, index) => ({ sale, index })).sort((a, b) =>
+    b.sale.date.localeCompare(a.sale.date) || b.index - a.index);
+  const list = rows.length ? '<ul class="sale-list">' + rows.map(({ sale, index }) =>
+    '<li><div><strong>' + escape(sale.condition) + '</strong><div class="meta">' +
+    escape([sale.printing, sale.date].filter(Boolean).join(' · ')) + '</div></div>' + priceNode(sale) +
+    '<button class="outline" type="button" data-remove-sale="' + source.id + '" data-sale-index="' + index +
+    '" aria-label="Remove ' + escape(source.name + ' sale from ' + sale.date) + '">Remove</button></li>'
+  ).join('') + '</ul>' : '';
+  const printings = [...new Set(variants.map(variant => variant.label))];
+  const conditions = source.id === 'pc' ? ['Ungraded (condition unspecified)', ...rawConditions] : rawConditions;
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Singapore', dateStyle: 'short' }).format(new Date());
+  return '<div class="sale-comparisons">' +
+    (list ? '<h4>Saved sales</h4>' + list : '') +
+    '<details class="manual"><summary>Record a completed ' + escape(source.name) + ' sale</summary>' +
+    '<form class="sale-form" data-sale="' + source.id + '">' +
+    (kind === 'raw' ? '<label>Condition<select name="condition">' + options(conditions, conditions[0]) + '</select></label>' : '') +
+    (source.id === 'tcg' && printings.length
+      ? '<label>Printing<select name="printing">' + options(printings, printings[0]) + '</select></label>' : '') +
+    '<label>Sale date<input type="date" name="date" max="' + today + '" required></label>' +
+    '<label>Sale price<input type="number" name="amount" min="0.01" max="10000000" step="0.01" inputmode="decimal" required></label>' +
+    '<label>Original currency<select name="currency">' + options(['USD', 'JPY', 'SGD'], 'USD') + '</select></label>' +
+    '<button class="outline">Save sale</button></form></details></div>';
+}
+
 function sourceRow(source, key, live) {
   const savedPrice = notes[key]?.[source.id];
   const quote = live?.[source.id];
-  const auto = source.id === 'tcg' ? tcgPrices(card) : quote?.price ? [quote.price] : [];
-  const prices = savedPrice ? [{ ...savedPrice, label: 'Manual entry' }] : auto;
-  const values = prices.map(price => {
-    return '<div><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>';
-  }).join('');
+  const tcg = source.id === 'tcg' ? tcgPrices(card) : null;
+  const details = tcg ? tcgPriceDetails(tcg) : '';
+  const price = savedPrice ? { ...savedPrice, label: 'Manual entry' } : quote?.price;
+  const value = price ? '<div><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>' :
+    '<span class="meta">' + (live?.loading ? 'Checking…' :
+      quote?.unavailable ? 'Source unavailable' : quote ? 'No exact price found' : tcg ? 'No feed prices available' : 'Open source for pricing') + '</span>';
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
-    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.price?.url || source.url) + '">Open ' + escape(source.name) + '</a>' +
+    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.price?.url || source.url) + '">' +
+    escape(source.linkText || 'Open ' + source.name) + '</a>' +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
-    '</div><div class="value">' + (values || '<span class="meta">' + (live?.loading ? 'Checking…' :
-      quote?.unavailable ? 'Source unavailable' : quote ? 'No exact price found' :
-      source.id === 'tcg' ? 'No market price found' : 'Open source for pricing') + '</span>') + '</div></div>' +
+    '</div>' + (price || (!details && source.id !== 'pc') ? '<div class="value">' + value + '</div>' : '') + '</div>' + details +
+    (source.id === 'tcg' || source.id === 'pc' ? soldComparisons(source, key, tcg?.variants ?? []) : '') +
     '<details class="manual"><summary>' + (savedPrice ? 'Edit' : 'Enter') + ' ' + escape(source.name) + ' price</summary>' +
     '<form data-note="' + source.id + '"><input type="number" min="0.01" max="10000000" step="0.01" inputmode="decimal" required aria-label="' + escape(source.name) + ' price" placeholder="Amount" value="' + (savedPrice?.amount ?? '') + '">' +
     '<select aria-label="Original currency">' + options(['USD', 'JPY', 'SGD'], savedPrice?.currency || (lang === 'ja' && kind === 'raw' ? 'JPY' : 'USD')) +
@@ -198,6 +236,37 @@ function renderResult() {
     notes = next;
     renderResult();
     status('#note-status', 'Price saved.');
+  };
+  for (const form of $$('[data-sale]')) form.onsubmit = event => {
+    event.preventDefault();
+    const source = form.dataset.sale;
+    const { amount, date, currency, condition, printing } = form.elements;
+    const sale = {
+      amount: amount.valueAsNumber, date: date.value, currency: currency.value,
+      condition: condition?.value || gradeLabel, printing: printing?.value || ''
+    };
+    const next = {
+      ...sales,
+      [key]: { ...sales[key], [source]: [...(sales[key]?.[source] ?? []), sale] }
+    };
+    if (!write('sales', next)) return status('#note-status', 'This browser could not save the sale.');
+    sales = next;
+    renderResult();
+    $(`[data-sale="${source}"]`).previousElementSibling.focus();
+    status('#note-status', 'Sale saved.');
+  };
+  for (const button of $$('[data-remove-sale]')) button.onclick = () => {
+    const source = button.dataset.removeSale;
+    const index = Number(button.dataset.saleIndex);
+    const next = {
+      ...sales,
+      [key]: { ...sales[key], [source]: sales[key][source].filter((_, i) => i !== index) }
+    };
+    if (!write('sales', next)) return status('#note-status', 'This browser could not remove the sale.');
+    sales = next;
+    renderResult();
+    $(`[data-sale="${source}"]`).previousElementSibling.focus();
+    status('#note-status', 'Sale removed.');
   };
   for (const button of $$('[data-remove-note]')) button.onclick = () => {
     const current = { ...notes[key] };

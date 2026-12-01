@@ -3,6 +3,7 @@ export const sample = {
   id: 'sv03.5-199', name: 'Charizard ex', localId: '199', image: '',
   set: { name: '151', cardCount: { official: 165 } }
 };
+export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 
 export async function withRequestTimeout(ms, request, parentSignal) {
   const control = new AbortController();
@@ -53,11 +54,21 @@ export function artUrl(card, quality = 'low') {
 export function marketSources(card, lang, kind, grade) {
   const number = collectorNumber(card);
   const query = [card.name, cardSet(card), number].join(' ');
-  const product = Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId;
+  const product = Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
+    card.variants_detailed?.find(variant => variant.thirdParty?.tcgplayer)?.thirdParty.tcgplayer;
+  const chartQuery = [card.name, cardSet(card), card.localId, lang === 'ja' ? 'Japanese' : ''].filter(Boolean).join(' ');
+  const priceCharting = {
+    id: 'pc', name: 'PriceCharting', note: 'Price guide and completed sales by grade',
+    linkText: 'View price guide and sales',
+    url: card.id === sample.id && lang === 'en'
+      ? 'https://www.pricecharting.com/game/pokemon-scarlet-%26-violet-151/charizard-ex-199'
+      : 'https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(chartQuery)
+  };
   if (kind === 'slab') {
     const gradedQuery = [query, grade, lang === 'ja' ? 'Japanese' : 'English'].filter(Boolean).join(' ');
     return [
       { id: 'ebay', name: 'eBay', note: 'Sold and completed listings', url: 'https://www.ebay.com/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw=' + encodeURIComponent(gradedQuery) },
+      priceCharting,
       { id: 'alt', name: 'Alt', note: 'Graded-card market data', url: 'https://alt.xyz/', lookup: gradedQuery },
       { id: 'ladder', name: 'Card Ladder', note: 'Sales history · Pro access may apply', url: 'https://app.cardladder.com/sales-history', lookup: gradedQuery }
     ];
@@ -69,15 +80,33 @@ export function marketSources(card, lang, kind, grade) {
     ];
   }
   return [
-    { id: 'tcg', name: 'TCGplayer', note: 'Market prices via TCGdex', url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
-    { id: 'pc', name: 'PriceCharting', note: 'Sold-based price guide', url: 'https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(query) }
+    { id: 'tcg', name: 'TCGplayer', note: 'Market and listing prices via TCGdex',
+      linkText: 'View conditions and recent sales',
+      url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
+    priceCharting
   ];
 }
 
 export function tcgPrices(card) {
-  return Object.entries(card.pricing?.tcgplayer ?? {}).flatMap(([variant, value]) => {
-    if (!Number.isFinite(value?.marketPrice) || value.marketPrice <= 0) return [];
-    const label = { holofoil: 'Holofoil', reverseHolofoil: 'Reverse holofoil', normal: 'Normal', firstEditionHolofoil: '1st edition holofoil' }[variant] || variant;
-    return [{ label, amount: value.marketPrice, currency: card.pricing.tcgplayer.unit || 'USD' }];
+  const { unit, updated, ...prices } = card.pricing?.tcgplayer ?? {};
+  const labels = {
+    normal: 'Normal', holofoil: 'Holofoil', reverseholofoil: 'Reverse Holofoil',
+    firstedition: '1st Edition', firsteditionholofoil: '1st Edition Holofoil',
+    unlimited: 'Unlimited', unlimitedholofoil: 'Unlimited Holofoil'
+  };
+  const variants = Object.entries(prices).flatMap(([variant, values]) => {
+    const metrics = [
+      ['marketPrice', 'Market price'],
+      ['lowPrice', 'Listing low'],
+      ['midPrice', 'Listing mid'],
+      ['highPrice', 'Listing high'],
+      ['directLowPrice', 'Direct listing low']
+    ].flatMap(([field, label]) => {
+      const amount = values?.[field];
+      return Number.isFinite(amount) && amount > 0 ? [{ label, amount, currency: unit || 'USD' }] : [];
+    });
+    const label = labels[variant.toLowerCase().replace(/[-_\s]/g, '')] || variant;
+    return metrics.length ? [{ label, metrics }] : [];
   });
+  return { variants, updated: typeof updated === 'string' ? updated.slice(0, 10) : '' };
 }

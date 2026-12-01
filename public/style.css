@@ -65,10 +65,24 @@ input:not([type="file"]), select { min-width: 0; padding: 10px; border: 1px soli
 .source .value { text-align: right; white-space: nowrap; }
 .source .value b { font-size: 1.12rem; font-variant-numeric: tabular-nums; }
 .source a, .quiet { font-size: .875rem; font-weight: 700; }
+.price-details { padding: 10px 0; }
+.printing-prices { margin-top: 10px; padding: 12px; border-radius: 12px; background: #f8f5fc; }
+.printing-prices h4, .sale-comparisons h4 { margin: 0 0 6px; font-size: .9rem; }
+.price-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px 14px; margin: 0; }
+.price-grid dd { margin: 0; }
+.price-grid b, .sale-list b { font-variant-numeric: tabular-nums; }
+.sale-comparisons h4 { margin-top: 10px; }
+.sale-list { margin: 0; padding: 0; list-style: none; }
+.sale-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sale-list strong { font-size: .9rem; }
+.sale-list .outline { padding-inline: 8px; }
 .manual { margin: 0; border-bottom: 1px solid var(--line); }
 .manual summary { color: var(--purple); cursor: pointer; font-weight: 700; padding: 10px 0; font-size: .875rem; }
 .manual form { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 6px; margin: 0 0 9px; }
 .manual form input { width: 100%; }
+.manual .sale-form { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; }
+.sale-form label { display: grid; min-width: 0; gap: 4px; }
+.sale-form select { width: 100%; }
 .remove-note { margin-bottom: 8px; }
 .grade-row { display: flex; gap: 8px; align-items: center; margin: 9px 0 13px; flex-wrap: wrap; }
 .grade-row select { padding: 7px 8px; }
@@ -88,6 +102,6 @@ video { display: block; width: 100%; max-height: 65vh; margin-top: 12px; border-
   .panel { padding: 16px; border-radius: 18px; }
   .intro { margin-bottom: 20px; }
 }
-@media (max-width: 400px) { .nav,.currency,.chip { padding: 7px 9px; } .brand { gap: 5px; font-size: 1.1rem; } .brand-icon { width: 27px; height: 27px; font-size: 1.2rem; } .top-inner { gap: 5px; } }
+@media (max-width: 400px) { .nav,.currency,.chip { padding: 7px 9px; } .brand { gap: 5px; font-size: 1.1rem; } .brand-icon { width: 27px; height: 27px; font-size: 1.2rem; } .top-inner { gap: 5px; } .sale-list li { grid-template-columns: minmax(0, 1fr) auto; } .sale-list .outline { grid-column: 2; justify-self: end; } }
 .copy { border: 0; padding: 0; margin-left: 8px; background: transparent; color: var(--purple); text-decoration: underline; }
 .identity > div:last-child { grid-column: -2 / -1; }
