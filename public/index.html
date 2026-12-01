@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en-SG">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f4f8">
+<meta name="description" content="Scan Pokémon cards and compare market prices in Singapore dollars.">
+<title>CardSpot · Pokémon price scanner</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<header class="top"><div class="top-inner">
+  <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">◈</span>CardSpot</a>
+  <nav aria-label="Main navigation"><button class="nav active" data-tab="scan" aria-pressed="true">Scanner</button><button class="nav" data-tab="collection" aria-pressed="false">Collection</button></nav>
+  <span class="currency">SGD</span>
+</div></header>
+<main>
+<section id="scan" aria-labelledby="page-title">
+  <div class="intro"><h1 id="page-title">Card scanner</h1><p>Identify a Pokémon card and compare prices in Singapore dollars.</p></div>
+  <div class="workspace">
+    <div class="left">
+      <section class="panel scan-panel" aria-labelledby="scan-title">
+        <h2 id="scan-title">Scan a card</h2>
+        <div class="switches">
+          <div class="segmented" role="group" aria-label="Card language"><button data-lang="en" aria-pressed="true">English</button><button data-lang="ja" aria-pressed="false">Japanese</button></div>
+          <div class="segmented" role="group" aria-label="Card type"><button data-kind="raw" aria-pressed="true">Raw</button><button data-kind="slab" aria-pressed="false">Slab</button></div>
+        </div>
+        <div class="capture" id="drop">
+          <img id="photo-preview" alt="Your card photo" hidden>
+          <div id="viewfinder" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i><span>◈</span></div>
+          <p id="capture-label">Drop a card photo here</p>
+          <span id="capture-hint">Place one card in good light</span>
+        </div>
+        <div class="actions"><button class="primary" id="camera-button">Take photo</button><button class="outline" id="upload-button">Upload photo</button></div>
+        <input type="file" accept="image/*" capture="environment" id="camera" hidden>
+        <input type="file" accept="image/*" id="upload" hidden>
+        <dialog id="camera-dialog">
+          <h2>Camera</h2><video id="camera-video" autoplay muted playsinline></video>
+          <div class="actions"><button class="primary" id="capture-button" disabled>Capture card</button><button class="outline" id="close-camera">Close</button></div>
+        </dialog>
+        <p id="scan-status" class="status" role="status" hidden></p>
+        <form id="search-form">
+          <label for="query">Search by name or collector number</label>
+          <div class="search-row"><input id="query" type="search" placeholder="e.g. Charizard ex 199/165" required><button class="outline" type="submit">Search</button></div>
+        </form>
+        <p id="search-status" class="status" role="status" hidden></p>
+      </section>
+      <section class="panel" id="matches" aria-labelledby="matches-title" hidden>
+        <h2 id="matches-title">Choose the exact printing</h2><div id="candidates"></div>
+      </section>
+    </div>
+    <section class="panel results" aria-labelledby="result-title">
+      <div class="section-head"><h2 id="result-title">Card result</h2><span id="result-label" class="chip">Example card</span></div>
+      <div id="result"></div>
+    </section>
+  </div>
+</section>
+<section id="collection" aria-labelledby="collection-title" hidden>
+  <div class="intro"><h1 id="collection-title">Collection</h1><p>Cards and price notes saved in this browser.</p></div>
+  <div class="panel"><div class="section-head"><h2>Saved cards</h2><span class="chip" id="collection-count"></span></div><div id="saved"></div></div>
+</section>
+</main>
+<footer>CardSpot is an independent Pokémon card lookup tool.</footer>
+</body>
+</html>
