@@ -32,26 +32,36 @@ function bestEdges(scores, from, to) {
   return selected;
 }
 
-export function cardFrame(canvas) {
-  const scale = 200 / Math.max(canvas.width, canvas.height);
-  const small = document.createElement('canvas');
-  small.width = Math.max(1, Math.round(canvas.width * scale));
-  small.height = Math.max(1, Math.round(canvas.height * scale));
-  const { width, height } = small;
-  const context = small.getContext('2d', { willReadFrequently: true });
-  context.drawImage(canvas, 0, 0, width, height);
+function rotate(canvas, angle, width = canvas.width, height = canvas.height) {
+  const rotated = document.createElement('canvas');
+  rotated.width = width;
+  rotated.height = height;
+  const context = rotated.getContext('2d', { willReadFrequently: true });
+  context.translate(width / 2, height / 2);
+  context.rotate(angle * Math.PI / 180);
+  context.drawImage(canvas, -width / 2, -height / 2, width, height);
+  return rotated;
+}
+
+function findFrame(canvas, aspect, minWidth) {
+  const { width, height } = canvas;
+  const context = canvas.getContext('2d');
   const rgb = context.getImageData(0, 0, width, height).data;
-  const xs = gradientScores(rgb,width,height,true);
-  const ys = gradientScores(rgb,width,height,false);
+  const xs = gradientScores(rgb, width, height, true);
+  const ys = gradientScores(rgb, width, height, false);
+  const leftEdges = bestEdges(xs, .015, .42);
+  const rightEdges = bestEdges(xs, .58, .99);
+  const topEdges = bestEdges(ys, .015, .36);
+  const bottomEdges = bestEdges(ys, .64, .99);
   let best;
-  for (const left of bestEdges(xs, .015, .34)) {
-    for (const right of bestEdges(xs, .66, .99)) {
-      for (const top of bestEdges(ys, .015, .38)) {
-        for (const bottom of bestEdges(ys, .64, .99)) {
+  for (const left of leftEdges) {
+    for (const right of rightEdges) {
+      for (const top of topEdges) {
+        for (const bottom of bottomEdges) {
           const w = right - left;
           const h = bottom - top;
-          const aspectError = Math.abs(w / h - CARD_ASPECT);
-          if (w < width * .48 || h < height * .46 || aspectError > .11) continue;
+          const aspectError = Math.abs(w / h - aspect);
+          if (w < width * minWidth || h < height * .46 || aspectError > .11) continue;
           const strengths = [xs[left], xs[right], ys[top], ys[bottom]];
           if (Math.min(...strengths) < 22) continue;
           const score = strengths.reduce((a,b) => a + b,0) / 4 - 170 * aspectError + 16 * w * h / (width * height);
@@ -60,16 +70,49 @@ export function cardFrame(canvas) {
       }
     }
   }
-  if (!best) return canvas;
-  const margin = 1;
+  return best;
+}
+
+function cropFrame(source, width, height, frame, marginX, marginY) {
+  const left = Math.max(0, frame.left - marginX);
+  const top = Math.max(0, frame.top - marginY);
+  const right = Math.min(width, frame.left + frame.w + marginX);
+  const bottom = Math.min(height, frame.top + frame.h + marginY);
+  const crop = document.createElement('canvas');
+  crop.width = Math.round((right - left) * source.width / width);
+  crop.height = Math.round((bottom - top) * source.height / height);
+  crop.getContext('2d').drawImage(source, left * source.width / width, top * source.height / height,
+    crop.width, crop.height, 0, 0, crop.width, crop.height);
+  return crop;
+}
+
+export function cardFrames(canvas, slab = false) {
+  const scale = 220 / Math.max(canvas.width, canvas.height);
+  const width = Math.max(1, Math.round(canvas.width * scale));
+  const height = Math.max(1, Math.round(canvas.height * scale));
+  const aspect = slab ? .59 : CARD_ASPECT;
+  const minWidth = Math.min(.46, .62 * aspect * height / width);
+  const originalFrame = findFrame(rotate(canvas, 0, width, height), aspect, minWidth);
+  let best = originalFrame;
+  let angle = 0;
+  for (const tilt of [-9, 9, -18, 18, -27, 27]) {
+    const frame = findFrame(rotate(canvas, tilt, width, height), aspect, minWidth);
+    if (frame && frame.score > (best?.score ?? 45) + (angle === 0 ? 7 : 0)) {
+      best = frame;
+      angle = tilt;
+    }
+  }
+  if (!best) return [canvas];
+  const source = angle ? rotate(canvas, angle) : canvas;
+  const margin = slab ? 3 : 2;
   const coverage = (best.w + 2 * margin) * (best.h + 2 * margin) / (width * height);
   // A card that already fills the photo can have stronger edges inside its border.
   if (coverage > .89 || (coverage > .75 &&
-      Math.abs(best.w / best.h - CARD_ASPECT) >= Math.abs(width / height - CARD_ASPECT))) return canvas;
-  const crop = document.createElement('canvas');
-  crop.width = Math.round((best.w + 2 * margin) * canvas.width / width);
-  crop.height = Math.round((best.h + 2 * margin) * canvas.height / height);
-  crop.getContext('2d').drawImage(canvas, (best.left - margin) * canvas.width / width,
-    (best.top - margin) * canvas.height / height, crop.width, crop.height, 0, 0, crop.width, crop.height);
-  return crop;
+      Math.abs(best.w / best.h - aspect) >= Math.abs(width / height - aspect))) {
+    return [...new Set([source, canvas])];
+  }
+  const crop = cropFrame(source, width, height, best, margin, margin);
+  if (!angle) return [crop, canvas];
+  const wider = cropFrame(source, width, height, best, Math.max(margin, best.w * .04), best.h * .12);
+  return [crop, wider, canvas];
 }

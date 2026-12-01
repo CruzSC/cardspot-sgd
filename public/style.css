@@ -53,6 +53,8 @@ label { font-size: .9rem; font-weight: 700; }
 input:not([type="file"]), select { min-width: 0; padding: 10px; border: 1px solid #dcd6e6; border-radius: 10px; color: var(--ink); background: white; }
 .search-row input { flex: 1; }
 .status { margin-top: 12px; color: var(--muted); font-size: .875rem; line-height: 1.45; }
+.scan-links { margin-top: 10px; }
+.scan-links a { margin-inline-start: 7px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
 .identity { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 17px; padding: 16px; border-radius: 15px; background: #f5f1fb; }
 .art { width: 82px; aspect-ratio: 600/825; border-radius: 7px; object-fit: contain; background: #e4d9f6; }

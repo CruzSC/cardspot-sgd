@@ -18,7 +18,8 @@ function cropped(canvas, [left, top, width, height], threshold) {
     const values = pixels.data;
     for (let i = 0; i < values.length; i += 4) {
       const luminance = (values[i] * 3 + values[i + 1] * 6 + values[i + 2]) / 10;
-      values[i] = values[i + 1] = values[i + 2] = luminance > threshold ? 255 : 0;
+      const light = luminance > Math.abs(threshold);
+      values[i] = values[i + 1] = values[i + 2] = light === (threshold > 0) ? 255 : 0;
     }
     context.putImageData(pixels, padding, padding);
   }
@@ -28,36 +29,82 @@ function cropped(canvas, [left, top, width, height], threshold) {
 function titleWords(text, language) {
   const normal = text.normalize('NFKC');
   if (language === 'ja') {
-    return (normal.replace(/\s+/g, '').match(/[\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Han}ー]{3,}/gu) || [])
-      .sort((a, b) => b.length - a.length).slice(0, 3);
+    const compact = normal.replace(/[ \t]+/g, '');
+    const katakana = compact.match(/[\p{Script=Katakana}ー]{2,}/gu) ?? [];
+    const japanese = compact.match(/[\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Han}ー]{2,}/gu) ?? [];
+    return [...new Set([...katakana, ...japanese])].filter(word => !/^ー+$/.test(word)).slice(0, 3);
   }
-  return (normal.match(/[a-z][a-z'-]{2,}/gi) || [])
+  return (normal.replace(/([a-z])([A-Z])/g, '$1 $2').match(/[a-z][a-z'-]{2,}/gi) || [])
     .map(word => word.replace(/(?:vmax|vstar|gx|ex)$/i, '') || word)
     .filter(word => !/^(the|and|has|rgb|vmax|vstar|stage|evolves|from|pokemon|energy|trainer|basic|weakness|resistance)$/i.test(word))
     .sort((a, b) => b.length - a.length).slice(0, 3);
 }
 
-export async function readCard(worker, canvas, language, slab) {
+export async function readCard(worker, canvas, slab) {
   await worker.setParameters({ tessedit_pageseg_mode: '11' });
   const { data } = await worker.recognize(canvas);
   const text = data.text.normalize('NFKC');
-  const grade = text.match(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*(10|[1-9](?:\.5)?)\b/i);
-  await worker.setParameters({ tessedit_pageseg_mode: '7' });
-  const regions = slab
-    ? [[.12, .22, .73, .15]]
-    : [[.18, .03, .40, .059], [.08, .024, .70, .10]];
-  const earlyText = text.split('\n').filter(line => line.trim()).slice(0, 4);
-  const words = [];
-  for (const region of regions) {
-    const line = await worker.recognize(cropped(canvas, region, 115));
-    words.push(...titleWords(line.data.text, language));
+  let grade = null;
+  let labelText = '';
+  if (slab) {
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+    const { data: label } = await worker.recognize(cropped(canvas, [.06, .02, .88, .21], 0));
+    labelText = label.text.normalize('NFKC') + '\n' + text.split('\n').filter(line => line.trim()).slice(0, 12).join('\n');
+    const company = labelText.match(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\b/i)?.[1];
+    const direct = [labelText, text].map(value =>
+      value.match(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*[:.-]?\s*(10|[1-9](?:\.5)?)\b/i)
+    ).find(Boolean);
+    const score = labelText.match(/\b(?:GEM\s*(?:MINT|MT)|PRISTINE|MINT|NM[- ]?MT|EX[- ]?MT)\s*(10|[1-9](?:\.5)?)\b/i)?.[1] ??
+      labelText.match(/\bGEM\s*(?:MINT|MT)\b[\s\S]{0,24}?\b(10)\b/i)?.[1];
+    if (direct) grade = { company: direct[1].toUpperCase(), score: direct[2] };
+    else if (company && score) grade = { company: company.toUpperCase(), score };
   }
-  if (language === 'en' || !words.length) words.push(...earlyText.flatMap(line => titleWords(line, language)));
-  const footer = await worker.recognize(cropped(canvas, slab ? [.09,.80,.80,.16] : [.04,.926,.72,.058], 125));
-  const footerText = footer.data.text.replace(/\n/g, ' ');
-  const footerNumber = parseQuery(footerText);
-  const number = footerNumber.denominator ? footerNumber : parseQuery(text);
-  return { ...number, grade, words: [...new Set(words)].slice(0, 4) };
+  const earlyText = text.split('\n').filter(line => line.trim()).slice(0, 10);
+  const titles = [];
+  if (!slab) {
+    await worker.setParameters({ tessedit_pageseg_mode: '7' });
+    const { data: title } = await worker.recognize(cropped(canvas, [.18, .03, .40, .059], 115));
+    titles.push(title.text);
+  }
+  await worker.setParameters({ tessedit_pageseg_mode: '11' });
+  const { data: heading } = await worker.recognize(cropped(canvas, slab ? [.12,.22,.76,.18] : [.08,.025,.76,.225], 0));
+  titles.push(...heading.text.split('\n').filter(line => line.trim()).slice(0, 5));
+  const words = Object.fromEntries(['en', 'ja'].map(language => [
+    language, [...new Set([...titles, ...earlyText].flatMap(line => titleWords(line, language)))].slice(0, 4)
+  ]));
+  await worker.setParameters({ tessedit_pageseg_mode: '7' });
+  const footer = await worker.recognize(cropped(canvas, slab ? [.09,.80,.80,.16] : [.035,.91,.45,.076], 0));
+  let footerText = footer.data.text.normalize('NFKC').replace(/\n/g, ' ');
+  let identity = [footerText, text].map(parseQuery).find(result => result.denominator);
+  if (!identity && !slab) {
+    await worker.setParameters({ tessedit_pageseg_mode: '11' });
+    const { data: numbers } = await worker.recognize(cropped(canvas, [.035,.79,.48,.195], 145));
+    footerText += '\n' + numbers.text.normalize('NFKC');
+    const parsed = parseQuery(footerText);
+    if (parsed.denominator) identity = parsed;
+  }
+  let japaneseNumber = false;
+  if (!identity) {
+    // Foil and sleeves can make the slash between the two three-digit numbers look like a 7.
+    const misread = (footerText + '\n' + text).match(/\b(?:1(?=\d{7}))?(\d{3})\s*[7|Il\\]\s*(\d{3})\s*\/?\s*(?=(?:SAR|AR|RR|UR|SR|HR)\b)/i);
+    if (misread) {
+      identity = { number: misread[1], denominator: misread[2] };
+      japaneseNumber = true;
+    }
+  }
+  if (!identity && !slab) {
+    await worker.setParameters({ tessedit_char_whitelist: '0123456789/', tessedit_pageseg_mode: '11' });
+    const { data: numbers } = await worker.recognize(cropped(canvas, [.095,.865,.37,.125], -180));
+    await worker.setParameters({ tessedit_char_whitelist: '' });
+    const parsed = parseQuery(numbers.text);
+    if (parsed.denominator) identity = parsed;
+  }
+  const labelNumbers = [...labelText.matchAll(/#\s*([A-Z]{0,4}\d{1,4})\b/gi)];
+  const number = identity?.number || labelNumbers.sort((a, b) => b[1].length - a[1].length)[0]?.[1] || '';
+  const set = (labelText + '\n' + footerText).match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0]?.toLowerCase();
+  const languageHint = japaneseNumber || /\b(?:JAPANESE|JPN|JP)\b/i.test(labelText) ? 'ja' :
+    /\b(?:ENGLISH|ENG)\b/i.test(labelText) ? 'en' : '';
+  return { number, denominator: identity?.denominator, set, languageHint, grade, words };
 }
 
 function fingerprint(image, segment = [0, 0, 1, 1]) {
@@ -98,23 +145,33 @@ async function photoDistance(card, samples, signal) {
   } catch { return Infinity; }
 }
 
-export async function rankByArtwork(cards, canvas, slab, controllerSignal) {
+export async function rankByArtwork(candidates, canvases, slab, controllerSignal) {
   const layouts = slab
     ? [[.16,.31,.68,.57], [.12,.26,.76,.63], [.22,.35,.56,.52]]
     : [[.04,.12,.92,.68], [.12,.20,.76,.57], [.19,.24,.62,.5], [.23,.28,.54,.45]];
-  const samples = layouts.map(layout => fingerprint(canvas, layout));
+  const samples = canvases.flatMap(canvas => layouts.map(layout => fingerprint(canvas, layout)));
   const rankings = [];
-  const queue = cards.slice(0, 100).entries();
+  const queue = candidates.slice(0, 100).entries();
   await withRequestTimeout(11500, signal =>
     Promise.all(Array.from({ length: 8 }, async () => {
-      for (const [index, card] of queue) {
+      for (const [index, candidate] of queue) {
         if (signal.aborted) return;
-        const score = await photoDistance(card, samples, signal);
+        const score = await photoDistance(candidate.match, samples, signal);
         if (Number.isFinite(score)) rankings.push({ index, score });
       }
     })), controllerSignal);
   const scores = new Map(rankings.map(({ index, score }) => [index, score]));
-  const ranked = cards.map((card, index) => ({ card, score: scores.get(index) ?? Infinity }))
+  const ranked = candidates.map((candidate, index) => {
+    const distance = scores.get(index) ?? Infinity;
+    return { candidate, distance, score: (Number.isFinite(distance) ? distance : 180) - candidate.evidence };
+  })
     .sort((a, b) => a.score - b.score);
-  return { cards: ranked.map(row => row.card), likely: ranked[0]?.score < 38 && (!ranked[1] || ranked[1].score - ranked[0].score >= 3) };
+  const first = ranked[0];
+  return {
+    candidates: ranked.map(row => row.candidate),
+    score: first.score,
+    likely: first.distance < 38 && (!ranked[1] || ranked[1].score - first.score >= 3),
+    plausible: first.distance < 65 || (first.distance < 85 && first.candidate.evidence > 5) || first.candidate.evidence >= 15,
+    suggest: first.candidate.evidence > 5 || first.distance < 75
+  };
 }

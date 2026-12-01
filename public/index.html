@@ -23,14 +23,14 @@
       <section class="panel scan-panel" aria-labelledby="scan-title">
         <h2 id="scan-title">Scan a card</h2>
         <div class="switches">
-          <div class="segmented" role="group" aria-label="Card language"><button data-lang="en" aria-pressed="true">English</button><button data-lang="ja" aria-pressed="false">Japanese</button></div>
+          <div class="segmented" role="group" aria-label="Search language"><button data-lang="en" aria-pressed="true">English</button><button data-lang="ja" aria-pressed="false">Japanese</button></div>
           <div class="segmented" role="group" aria-label="Card type"><button data-kind="raw" aria-pressed="true">Raw</button><button data-kind="slab" aria-pressed="false">Slab</button></div>
         </div>
         <div class="capture" id="drop">
           <img id="photo-preview" alt="Your card photo" hidden>
           <div id="viewfinder" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i><span>◈</span></div>
           <p id="capture-label">Drop a card photo here</p>
-          <span id="capture-hint">Place one card in good light</span>
+          <span id="capture-hint">Fill the frame with one card. Photos detect English and Japanese.</span>
         </div>
         <div class="actions"><button class="primary" id="camera-button">Take photo</button><button class="outline" id="upload-button">Upload photo</button></div>
         <input type="file" accept="image/*" capture="environment" id="camera" hidden>
@@ -40,6 +40,13 @@
           <div class="actions"><button class="primary" id="capture-button" disabled>Capture card</button><button class="outline" id="close-camera">Close</button></div>
         </dialog>
         <p id="scan-status" class="status" role="status" hidden></p>
+        <p id="raw-scanners" class="meta scan-links">Other raw-card scanners
+          <a href="https://trycomps.com/" target="_blank" rel="noopener noreferrer">Comps</a>
+          <a href="https://www.getcollectr.com/scan" target="_blank" rel="noopener noreferrer">Collectr</a>
+        </p>
+        <p id="slab-scanners" class="meta scan-links" hidden>Slab camera search
+          <a href="https://cardladder.zendesk.com/hc/en-us/articles/11944032258967-How-to-Search-for-Cards-Using-Your-Camera" target="_blank" rel="noopener noreferrer">Card Ladder camera guide</a>
+        </p>
         <form id="search-form">
           <label for="query">Search by name or collector number</label>
           <div class="search-row"><input id="query" type="search" placeholder="e.g. Charizard ex 199/165" required><button class="outline" type="submit">Search</button></div>

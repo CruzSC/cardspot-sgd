@@ -1,6 +1,6 @@
 import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
-import { cardFrame } from './card-frame.js';
+import { cardFrames } from './card-frame.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -75,6 +75,8 @@ function setLang(value) {
 function setKind(value) {
   kind = value;
   for (const button of $$('[data-kind]')) button.setAttribute('aria-pressed', button.dataset.kind === kind);
+  $('#raw-scanners').hidden = kind === 'slab';
+  $('#slab-scanners').hidden = kind !== 'slab';
   renderResult();
 }
 for (const button of $$('[data-lang]')) button.onclick = () => setLang(button.dataset.lang);
@@ -341,19 +343,20 @@ async function catalogMatches(parsed, language, signal, limit) {
   return Array.isArray(matches) ? matches.filter(match => match.image) : [];
 }
 
-function showCandidates(matches, language, likely) {
+function showCandidates(matches, likely = false) {
   const candidates = matches.slice(0, 30);
   status('#search-status', likely ? 'Likely artwork match. Confirm its printing below.' :
     candidates.length === 1 ? '1 candidate. Confirm the printing below.' :
       (matches.length > 30 ? 'First 30 candidates. Add the name to narrow the search.' : candidates.length + ' candidates. Check the artwork and set.'));
   $('#candidates').replaceChildren();
-  for (const [i, match] of candidates.entries()) {
+  for (const [i, { match, language }] of candidates.entries()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'candidate';
     button.innerHTML = image(match) + '<span><strong>' + escape(match.name) + '</strong><br><span class="meta">' +
       escape(identityText(match, language)) + (likely && i === 0 ? ' · Likely match' : '') + '</span></span>';
     button.onclick = () => {
+      setLang(language);
       card = match;
       example = false;
       $('#matches').hidden = true;
@@ -367,54 +370,85 @@ function showCandidates(matches, language, likely) {
   $('#matches').hidden = false;
 }
 
-async function search(raw, photo = null) {
+async function findCatalogCandidates(parsed, language, signal, words = []) {
+  const queries = [];
+  if (parsed.number || parsed.name) {
+    queries.push(catalogMatches(parsed, language, signal, parsed.number ? 100 : 30));
+  }
+  if (words.length) {
+    if (language === 'en' && words.some(word => /^mew$/i.test(word))) {
+      queries.push(catalogMatches({ name: 'Mew', number: 'B|G|R' }, language, signal, 20));
+    }
+    const names = language === 'en'
+      ? [...words.map(word => word + ' ex'), ...words]
+      : [words[0] + 'ex', ...words, ...words.slice(0, 2)
+        .filter(word => /^[\p{Script=Katakana}ー]{4,}$/u.test(word))
+        .map(word => word.slice(0, 2))];
+    queries.push(...[...new Set(names)].map(name => catalogMatches({ name }, language, signal, 100)));
+  }
+  const lists = await Promise.allSettled(queries);
+  const results = lists.flatMap(list => list.status === 'fulfilled' ? list.value : []);
+  if (!results.length && lists.some(list => list.status === 'rejected')) throw new Error('Catalog request failed');
+  if (!results.length && parsed.number && parsed.name) {
+    return catalogMatches({ ...parsed, name: '' }, language, signal, 100);
+  }
+  return [...new Map(results.map(match => [match.id, match])).values()];
+}
+
+async function search(raw) {
   clearSearch();
   const parsed = parseQuery(raw);
-  if (!parsed.number && !parsed.name && !photo?.words.length) return false;
+  if (!parsed.number && !parsed.name) return;
   const control = new AbortController();
   searchControl = control;
   const language = lang;
-  let likely = false;
-  status('#search-status', photo ? 'Comparing card artwork…' : 'Searching the card catalog…');
+  status('#search-status', 'Searching the card catalog…');
   try {
-    let matches = await withRequestTimeout(11000, async signal => {
-      const queries = [];
-      if (parsed.number || parsed.name) {
-        queries.push(catalogMatches(parsed, language, signal, parsed.number ? 100 : 30));
-      }
-      if (photo?.words.length) {
-        if (language === 'en' && photo.words.some(word => /^mew$/i.test(word))) {
-          queries.push(catalogMatches({ name: 'Mew', number: 'B|G|R' }, language, signal, 20));
-        }
-        const names = language === 'en'
-          ? [...new Set([...photo.words.slice(0, 2).map(word => word + ' ex'), ...photo.words])]
-          : [...new Set([photo.words[0] + 'ex', ...photo.words])];
-        queries.push(...names.map(name => catalogMatches({ name }, language, signal, 100)));
-      }
-      const lists = await Promise.allSettled(queries);
-      const results = lists.flatMap(list => list.status === 'fulfilled' ? list.value : []);
-      if (!results.length && lists.some(list => list.status === 'rejected')) throw new Error('Catalog request failed');
-      if (!results.length && parsed.number && parsed.name) {
-        return catalogMatches({ ...parsed, name: '' }, language, signal, 100);
-      }
-      return [...new Map(results.map(match => [match.id, match])).values()];
-    }, control.signal);
-    if (photo && matches.length) {
-      const ranked = await rankByArtwork(matches, photo.canvas, photo.slab, control.signal);
-      matches = ranked.cards;
-      likely = ranked.likely;
-    }
-    if (control.signal.aborted) return false;
+    const matches = await withRequestTimeout(11000, signal => findCatalogCandidates(parsed, language, signal), control.signal);
+    if (control.signal.aborted) return;
     if (!matches.length) {
       status('#search-status', 'No matches. Try the collector number alone or a shorter name.');
-      return false;
+      return;
     }
-    showCandidates(matches, language, likely);
-    return true;
+    showCandidates(matches.map(match => ({ match, language })));
   } catch {
     if (!control.signal.aborted) status('#search-status', 'The catalog did not respond. Try your search again.');
-    return null;
   }
+}
+
+function nameEvidence(name, words) {
+  const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const title = normalize(name.replace(/\s+-\s+.*$/, '')).replace(/(?:vmax|vstar|gx|ex)$/, '');
+  return words.reduce((best, word, index) => {
+    const token = normalize(word);
+    if (!token) return best;
+    if (title === token) return Math.max(best, 17 - 2 * index);
+    if (/^[\p{Script=Katakana}ー]{4,}$/u.test(token) && title.startsWith(token.slice(0, 2))) return Math.max(best, 7);
+    return token.length >= 3 && title.includes(token) ? Math.max(best, 5) : best;
+  }, 0);
+}
+
+async function findPhotoCandidates(found, canvases, slab, control) {
+  const { number, set, languageHint } = found;
+  const normalizeNumber = number => number.toUpperCase().replace(/^0+(?=\d)/, '');
+  const matches = await withRequestTimeout(11000, async signal => {
+    const lists = await Promise.allSettled(['en', 'ja'].map(async language => {
+      const words = found.words[language];
+      const cards = await findCatalogCandidates({ number }, language, signal, words);
+      return cards.map(match => ({
+        match, language,
+        evidence: nameEvidence(match.name, words) +
+          (number && normalizeNumber(match.localId) === normalizeNumber(number) ? 12 : 0) +
+          (set && match.id.toLowerCase().startsWith(set + '-') ? 24 : 0) +
+          (languageHint === language ? 10 : 0)
+      }));
+    }));
+    const candidates = lists.flatMap(list => list.status === 'fulfilled' ? list.value : []);
+    if (!candidates.length && lists.some(list => list.status === 'rejected')) throw new Error('Catalog request failed');
+    return candidates.sort((a, b) => b.evidence - a.evidence);
+  }, control.signal);
+  if (!matches.length || control.signal.aborted) return null;
+  return rankByArtwork(matches, canvases, slab, control.signal);
 }
 $('#search-form').onsubmit = event => {
   event.preventDefault();
@@ -473,7 +507,7 @@ async function scan(file) {
   photo.hidden = true;
   $('#viewfinder').hidden = false;
   $('#capture-label').textContent = 'Drop a card photo here';
-  $('#capture-hint').textContent = 'Place one card in good light';
+  $('#capture-hint').textContent = 'Fill the frame with one card. Photos detect English and Japanese.';
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = URL.createObjectURL(file);
   photo.src = photoUrl;
@@ -493,13 +527,12 @@ async function scan(file) {
   $('#capture-label').textContent = 'Card photo selected';
   $('#capture-hint').textContent = 'Photo recognition runs in this browser';
   status('#scan-status', 'Reading your card. The first scan may take longer.');
-  const language = lang;
   let worker;
   let finished = false;
   let timeout;
   try {
     const original = canvasFrom(photo, photo.naturalWidth, photo.naturalHeight);
-    const framed = slab ? original : cardFrame(original);
+    const canvases = cardFrames(original, slab);
     const tesseract = await getOcr();
     if (revision !== photoRevision) return;
     let failOcr;
@@ -507,7 +540,7 @@ async function scan(file) {
       failOcr = reason => reject(new Error(String(reason)));
     });
     timeout = setTimeout(() => failOcr('OCR timed out'), 45000);
-    const startup = tesseract.createWorker(language === 'ja' ? ['jpn', 'eng'] : 'eng', undefined, {
+    const startup = tesseract.createWorker(['jpn', 'eng'], undefined, {
       errorHandler: failOcr
     }).then(instance => {
       if (finished) return instance.terminate();
@@ -517,23 +550,43 @@ async function scan(file) {
     clearTimeout(timeout);
     if (revision !== photoRevision) return;
 
-    for (const canvas of framed === original ? [original] : [framed, original]) {
-      if (canvas === original && framed !== original) status('#scan-status', 'Checking the full photo…');
+    const control = new AbortController();
+    searchControl = control;
+    let fallback;
+    let catalogFailed = false;
+    for (const [index, canvas] of canvases.entries()) {
+      if (index) status('#scan-status', 'Checking another view of the photo…');
       timeout = setTimeout(() => failOcr('OCR timed out'), 30000);
-      const found = await Promise.race([readCard(worker, canvas, language, slab), ocrFailure]);
+      const found = await Promise.race([readCard(worker, canvas, slab), ocrFailure]);
       clearTimeout(timeout);
       if (revision !== photoRevision) return;
-      if (slab && found.grade) grade = { company: found.grade[1].toUpperCase(), score: found.grade[2] };
-      const lookup = found.denominator ? found.number + '/' + found.denominator : '';
-      if (lookup) $('#query').value = lookup;
-      const matched = await search(lookup, { canvas, slab, words: found.words });
-      if (revision !== photoRevision) return;
-      if (matched === null) return status('#scan-status', '');
-      if (matched) return status('#scan-status', 'Photo scanned. Confirm the exact printing below.');
+      if (found.grade) grade = found.grade;
+      if (found.number) $('#query').value = found.denominator ? found.number + '/' + found.denominator : found.number;
+      status('#search-status', 'Checking English and Japanese card catalogs…');
+      const ranked = await findPhotoCandidates(found, canvases, slab, control).catch(() => {
+        catalogFailed = true;
+        return null;
+      });
+      if (revision !== photoRevision || control.signal.aborted) return;
+      if (ranked?.plausible) {
+        showCandidates(ranked.candidates, ranked.likely);
+        return status('#scan-status', 'Photo scanned. Confirm the card and its language below.' +
+          (slab ? ' Check the grader and grade against the slab label.' : ''));
+      }
+      if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = ranked;
     }
+    if (fallback) {
+      showCandidates(fallback.candidates);
+      return status('#scan-status', 'Check the suggested cards below or try a closer photo.');
+    }
+    status('#search-status', '');
+    if (catalogFailed) return status('#scan-status', 'The card catalogs did not respond. Try scanning again.');
     status('#scan-status', 'Could not identify this photo. Try a close, straight photo of one card, or enter its name or number.');
   } catch {
-    if (revision === photoRevision) status('#scan-status', 'Photo recognition could not finish. Try again or search by name or number.');
+    if (revision === photoRevision) {
+      status('#search-status', '');
+      status('#scan-status', 'Photo recognition could not finish. Try again or search by name or number.');
+    }
   } finally {
     finished = true;
     clearTimeout(timeout);
