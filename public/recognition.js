@@ -167,12 +167,14 @@ export async function rankByArtwork(candidates, canvases, slab, controllerSignal
   })
     .sort((a, b) => a.score - b.score);
   const first = ranked[0];
+  const gap = (ranked[1]?.score ?? Infinity) - first.score;
   return {
     candidates: ranked.map(row => row.candidate),
     score: first.score,
-    likely: first.distance < 38 && (!ranked[1] || ranked[1].score - first.score >= 3),
+    likely: first.distance < 38 && gap >= 3,
     plausible: first.distance < 65 || (first.distance < 85 && first.candidate.evidence >= 15) ||
       first.candidate.evidence >= 30,
-    suggest: first.distance < 85 || (first.distance < 99 && first.candidate.evidence >= 15) || first.candidate.evidence >= 22
+    suggest: first.distance < 85 || (first.distance < 95 && first.candidate.evidence >= 7 && gap >= 12) ||
+      (first.distance < 99 && first.candidate.evidence >= 15) || first.candidate.evidence >= 22
   };
 }
