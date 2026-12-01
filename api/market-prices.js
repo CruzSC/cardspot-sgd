@@ -85,14 +85,14 @@ async function trackingConditions(product, signal) {
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
-  const { id, grade = '', lang = 'en' } = req.query;
+  const { id, grade = '', lang = 'en', transactions } = req.query;
   if (typeof id !== 'string' || !validId.test(id) || typeof grade !== 'string' || grade.length > 20 || !['en', 'ja'].includes(lang)) {
     return res.status(400).json({ error: 'Valid card details required' });
   }
   const directTcg = process.env.TCGPLAYER_PUBLIC_KEY && process.env.TCGPLAYER_PRIVATE_KEY;
-  if ((grade || lang === 'ja') && !ebayConfigured()) {
+  if ((grade || lang === 'ja' || transactions === '1') && !ebayConfigured()) {
     res.setHeader('Cache-Control', 'no-store');
-    return res.json({ tcg: disabled, ebay: disabled });
+    return res.json({ tcg: disabled, ebay: { sold: disabled, active: disabled } });
   }
   const signal = AbortSignal.timeout(8000);
   try {
@@ -107,11 +107,11 @@ export default async function handler(req, res) {
       return trackingConditions(product, signal);
     };
     const [tcg, ebay] = await Promise.all([
-      grade || lang !== 'en' ? disabled : conditions().catch(() => unavailable),
-      ebayListings(card, lang, grade, signal).catch(() => unavailable)
+      grade || lang !== 'en' || transactions === '1' ? disabled : conditions().catch(() => unavailable),
+      ebayListings(card, lang, grade, signal).catch(() => ({ sold: unavailable, active: unavailable }))
     ]);
-    res.setHeader('Cache-Control', [tcg, ebay].some(source => source.status === 'unavailable') ?
-      'no-store' : 'public, max-age=0, s-maxage=900');
+    res.setHeader('Cache-Control', [tcg, ebay.sold, ebay.active].some(source => source.status === 'unavailable') ?
+      'no-store' : 'public, max-age=0, s-maxage=60');
     return res.json({ tcg, ebay });
   } catch {
     return res.status(502).json({ error: 'Card pricing lookup unavailable' });

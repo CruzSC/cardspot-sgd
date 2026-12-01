@@ -73,7 +73,7 @@ export function marketSources(card, lang, kind, grade) {
   const ebayQuery = [ebayCard, kind === 'slab' ? '' : '-PSA -CGC -BGS -SGC -TAG -slab',
     lang === 'en' ? '-Japanese -Korean -Chinese' : '-Korean -Chinese'].join(' ');
   const ebay = {
-    id: 'ebay', name: 'eBay', note: 'Sold listings, newest first',
+    id: 'ebay', name: 'eBay', note: 'Completed sales and current seller listings',
     linkText: 'Open eBay sold listings',
     activeUrl: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({
       _nkw: ebayQuery, _sacat: '183454', LH_ItemCondition: kind === 'slab' ? '2750' : '4000'
@@ -83,8 +83,12 @@ export function marketSources(card, lang, kind, grade) {
       LH_Sold: '1', LH_Complete: '1', _sop: '13'
     })
   };
+  const snkr = { id: 'snkr', name: 'SNKRDUNK', note: 'Open the card to view sales history (売買履歴) and active listings (出品一覧)',
+    linkText: 'Find this card on SNKRDUNK',
+    url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent((card.set?.id || '') + ' ' + number) };
   if (kind === 'slab') {
     return [
+      ...(lang === 'ja' ? [snkr] : []),
       ebay,
       { id: 'alt', name: 'Alt', note: 'Graded-card market data', url: 'https://alt.xyz/', lookup: ebayCard },
       { id: 'ladder', name: 'Card Ladder', note: 'Sales history · Pro access may apply', url: 'https://app.cardladder.com/sales-history', lookup: ebayCard }
@@ -92,14 +96,14 @@ export function marketSources(card, lang, kind, grade) {
   }
   if (lang === 'ja') {
     return [
+      snkr,
       ebay,
-      { id: 'snkr', name: 'SNKRDUNK', note: 'Japanese listings and product sales history', url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent((card.set?.id || '') + ' ' + number) },
       { id: 'yyt', name: 'YYT / Yuyutei', note: 'Japanese shop asking prices', url: 'https://yuyu-tei.jp/sell/poc/s/search?search_word=' + encodeURIComponent(number) }
     ];
   }
   return [
-    { id: 'tcg', name: 'TCGplayer', note: 'Most recent sale and market price by condition on TCGplayer',
-      linkText: product ? 'Open TCGplayer sales history' : 'Find this card on TCGplayer',
+    { id: 'tcg', name: 'TCGplayer', note: 'Listings and completed sales by condition',
+      linkText: product ? 'Open TCGplayer listings and sales' : 'Find this card on TCGplayer',
       url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
     ebay
   ];

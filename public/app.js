@@ -1,4 +1,4 @@
-import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
+import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, withRequestTimeout } from './data.js';
 import { detectSlab, readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
@@ -7,7 +7,9 @@ import { graders, scores, gradeTiers, parseSlabCode, scanSlabCode, verificationU
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const format = (amount, currency = 'SGD') => new Intl.NumberFormat('en-SG', { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
+const format = (amount, currency = 'SGD') => new Intl.NumberFormat('en-SG', {
+  style: 'currency', currency, currencyDisplay: currency === 'JPY' ? 'narrowSymbol' : 'code'
+}).format(amount);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 async function json(url, signal) {
@@ -34,6 +36,8 @@ let stream;
 let ocrScript;
 const quotes = new Map();
 const marketQuotes = new Map();
+const quoteLifetime = 60_000;
+const unavailableMarket = { sold: { status: 'unavailable' }, active: { status: 'unavailable' } };
 
 function status(selector, message) {
   const element = $(selector);
@@ -139,6 +143,10 @@ function rateFor(currency) {
 function priceMarkup(price) {
   const quote = rates[price.currency];
   const sgd = price.currency === 'SGD' ? price.amount : quote?.rate ? price.amount * quote.rate : null;
+  if (price.currency === 'JPY') {
+    return '<b>' + escape(format(price.amount, 'JPY')) + '</b>' +
+      (sgd === null ? '' : '<div class="meta">' + escape(format(sgd)) + ' · FX ' + escape(quote.date) + '</div>');
+  }
   return '<b>' + (sgd !== null ? escape(format(sgd)) : pending[price.currency] ? 'Converting to SGD…' : 'SGD rate unavailable') + '</b>' +
     (price.currency === 'SGD' ? '' : '<div class="meta">' + escape(format(price.amount, price.currency)) +
      (quote?.date ? ' · FX ' + escape(quote.date) : '') + '</div>');
@@ -168,85 +176,59 @@ function options(values, current) {
 }
 function currentQuotes() {
   const key = itemKey();
-  if (!marketQuotes.has(key)) {
-    const query = new URLSearchParams({ id: card.id, lang });
+  const expired = entry => !entry || (!entry.loading && entry.expires <= Date.now());
+  if (expired(marketQuotes.get(key))) {
+    const query = new URLSearchParams({ id: card.id, lang, transactions: '1' });
     if (kind === 'slab') query.set('grade', compGrade());
     marketQuotes.set(key, { loading: true });
-    json('./api/market-prices?' + query).then(result => {
-      marketQuotes.set(key, result);
-    }).catch(() => {
-      const failed = { status: 'unavailable' };
-      marketQuotes.set(key, { tcg: failed, ebay: failed });
+    json('./api/market-prices?' + query).catch(() => ({ ebay: unavailableMarket })).then(result => {
+      marketQuotes.set(key, { ...result, expires: Date.now() + quoteLifetime });
     }).finally(() => { if (card && itemKey() === key) renderResult(); });
   }
   const market = marketQuotes.get(key);
   if (lang !== 'ja' || kind !== 'raw' || !card.set?.id || !collectorNumber(card).includes('/')) return market;
-  if (!quotes.has(card.id)) {
-    const id = card.id;
+  if (expired(quotes.get(key))) {
     const query = new URLSearchParams({ name: card.name, set: card.set.id, number: collectorNumber(card) });
-    quotes.set(id, { loading: true });
-    json('./api/japanese-prices?' + query).then(result => {
-      quotes.set(id, result);
-    }).catch(() => {
-      quotes.set(id, { yyt: { status: 'unavailable' }, snkr: { status: 'unavailable' } });
-    }).finally(() => { if (card?.id === id && lang === 'ja' && kind === 'raw') renderResult(); });
+    quotes.set(key, { loading: true });
+    json('./api/japanese-prices?' + query).catch(() => ({ yyt: unavailableMarket })).then(result => {
+      quotes.set(key, { ...result, expires: Date.now() + quoteLifetime });
+    }).finally(() => { if (card && itemKey() === key) renderResult(); });
   }
-  const local = quotes.get(card.id);
-  return { ...market, yyt: local.yyt, snkr: local.snkr, loadingLocal: local.loading };
+  const local = quotes.get(key);
+  return { ...market, yyt: local.yyt, loadingLocal: local.loading };
 }
-function tcgPriceDetails({ variants, updated }, live) {
-  const rows = live?.tcg?.rows ?? [];
-  const printings = new Map(variants.map(variant => [variant.label, variant.market]));
-  for (const { printing } of rows) {
-    if (!printings.has(printing)) printings.set(printing, null);
-  }
-  const markup = [...printings].map(([label, market]) => {
-    const priced = rows.filter(row => row.printing === label);
-    if (!priced.length && !market) return '';
-    const table = priced.length ? rawConditions.map(condition => {
-      const price = priced.find(row => row.condition === condition);
-      return '<tr><th scope="row">' + condition + '</th><td>' +
-        (price ? priceNode(price) : '<span class="meta">—</span>') + '</td></tr>';
-    }).join('') : '';
-    return '<section class="printing-prices"><h4>' + escape(label) + '</h4>' +
-      (table ? '<table class="condition-prices" aria-label="' + escape(label + ' condition prices') +
-        '"><thead><tr><th scope="col">Condition</th><th scope="col">Market price</th></tr></thead><tbody>' +
-        table + '</tbody></table>' : '') +
-      (market && !table ? '<div class="printing-market"><span class="meta">Printing market price · condition unspecified' +
-        (updated ? ' · ' + escape(updated) : '') + '</span>' + priceNode(market) + '</div>' : '') + '</section>';
-  }).join('');
-  const attribution = rows.length && live.tcg.provider === 'TCGTracking' ?
-    '<a target="_blank" rel="noopener noreferrer" href="https://openapi.tcgtracking.com/">TCGplayer market prices via TCGTracking</a>' +
-      (live.tcg.updated ? ' · Updated ' + escape(live.tcg.updated) : '') : '';
-  const availability = live?.loading ? 'Checking condition prices…' : rows.length ? attribution :
-    'No condition prices for this printing right now. Open TCGplayer for its latest prices and sales.';
-  return '<div class="price-details">' + markup +
-    (availability ? '<p class="meta price-note">' + availability + '</p>' : '') + '</div>';
+
+function marketGroup(heading, quote, checking, sold) {
+  const items = quote?.items ?? [];
+  const message = checking ? 'Checking…' : quote?.status === 'no-match' ? 'No matching records found' :
+    quote?.status === 'unavailable' ? 'Source temporarily unavailable' : 'Available on the source website';
+  return '<section class="market-group"><h4>' + heading + '</h4>' +
+    (items.length ? '<ul class="market-listings">' + items.map((item, index) => {
+      const date = item.date ? ' · ' + new Intl.DateTimeFormat('en-SG', {
+        dateStyle: 'medium', timeZone: item.currency === 'JPY' ? 'Asia/Tokyo' : 'Asia/Singapore'
+      }).format(new Date(item.date)) : '';
+      return '<li><div><strong>' + (sold ? (index ? 'Earlier sale' : 'Last sold') : 'Asking price') + '</strong>' +
+        '<div class="meta">' + escape(item.label + date) + '</div>' +
+        (item.title || !sold ? '<a target="_blank" rel="noopener noreferrer" href="' + escape(item.url) + '">' +
+          escape(item.title || 'View listing') + '</a>' : '') +
+        '</div>' + priceNode(item) + '</li>';
+    }).join('') + '</ul>' : '<p class="meta">' + message + '</p>') + '</section>';
 }
 
 function sourceRow(source, live) {
   const quote = live?.[source.id];
-  const details = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live) : '';
-  const price = quote?.price;
-  const ebay = source.id === 'ebay';
-  const checking = ebay ? live?.loading : live?.loadingLocal && ['yyt', 'snkr'].includes(source.id);
-  const listings = quote?.listings ?? [];
-  const missing = checking ? 'Checking price…' :
-    quote?.status === 'not-configured' ? 'In-app feed unavailable' :
-    quote?.status === 'unavailable' ? 'Price feed temporarily unavailable' :
-    quote && !price && !listings.length ? 'No verified price found' : '';
-  const value = price ? '<div class="value"><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) +
-    (ebay && price.url ? '<a target="_blank" rel="noopener noreferrer" href="' + escape(price.url) + '">View this sale</a>' : '') + '</div>' :
-    missing ? '<span class="meta value">' + missing + '</span>' : '';
+  const hasSales = ['ebay', 'tcg', 'snkr'].includes(source.id);
+  const checking = source.id === 'ebay' ? live?.loading : source.id === 'yyt' && live?.loadingLocal;
+  const activeUrl = quote?.activeUrl || source.activeUrl;
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
-    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape((!ebay && price?.url) || source.url) + '">' +
+    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.url || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
-    (source.activeUrl ? '<br><a target="_blank" rel="noopener noreferrer" href="' + escape(source.activeUrl) + '">Browse active eBay listings</a>' : '') +
+    (activeUrl ? '<br><a target="_blank" rel="noopener noreferrer" href="' + escape(activeUrl) + '">Browse active listings</a>' : '') +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
-    '</div>' + value + '</div>' + details +
-    (listings.length ? '<ul class="market-listings">' + listings.map(listing =>
-      '<li><div><a target="_blank" rel="noopener noreferrer" href="' + escape(listing.url) + '">' + escape(listing.title) +
-      '</a><div class="meta">' + escape(listing.label) + '</div></div>' + priceNode(listing) + '</li>').join('') + '</ul>' : '');
+    '</div></div>' +
+    (hasSales ? marketGroup('Completed sales', quote?.sold, checking, true) : '') +
+    (hasSales || source.id === 'yyt' ? marketGroup(source.id === 'yyt' ? 'In-stock shop price' : 'Active listings',
+      quote?.active, checking, false) : '');
 }
 
 function renderResult() {
