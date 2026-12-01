@@ -1,4 +1,4 @@
-import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
+import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, printingLabel, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
@@ -40,6 +40,7 @@ let photoRevision = 0;
 let stream;
 let ocrScript;
 const quotes = new Map();
+const marketQuotes = new Map();
 
 function status(selector, message) {
   const element = $(selector);
@@ -145,6 +146,21 @@ function options(values, current) {
   return values.map(value => '<option' + (value === current ? ' selected' : '') + '>' + escape(value) + '</option>').join('');
 }
 function currentQuotes() {
+  if (lang === 'en') {
+    const key = itemKey();
+    if (!marketQuotes.has(key)) {
+      const query = new URLSearchParams({ id: card.id });
+      if (kind === 'slab') query.set('grade', grade.company + ' ' + grade.score);
+      marketQuotes.set(key, { loading: true });
+      json('./api/market-prices?' + query).then(result => {
+        marketQuotes.set(key, result);
+      }).catch(() => {
+        const failed = { status: 'unavailable' };
+        marketQuotes.set(key, { tcg: failed, pc: failed });
+      }).finally(() => { if (card && itemKey() === key) renderResult(); });
+    }
+    return marketQuotes.get(key);
+  }
   if (lang !== 'ja' || kind !== 'raw' || !card.set?.id || !collectorNumber(card).includes('/')) return null;
   if (!quotes.has(card.id)) {
     const id = card.id;
@@ -158,16 +174,39 @@ function currentQuotes() {
   }
   return quotes.get(card.id);
 }
-function tcgPriceDetails({ variants, updated }) {
-  if (!variants.length) return '';
-  return '<div class="price-details">' +
-    variants.map(({ label, metrics }) => '<section class="printing-prices"><h4>' + escape(label) + '</h4>' +
-      '<dl class="price-grid">' + metrics.map(price =>
-        '<div' + (price.label === 'Market price' ? ' class="market-metric"' : '') + '><dt class="meta">' +
-        escape(price.label) + '</dt><dd>' + priceNode(price) + '</dd></div>'
-      ).join('') + '</dl></section>').join('') +
-    '<p class="meta price-note">Market price summarizes recent sales. Listing prices are seller asking prices.' +
-    (updated ? ' Feed updated ' + escape(updated) + '.' : '') + '</p></div>';
+function tcgPriceDetails({ variants, updated }, live, key) {
+  const rows = live?.tcg?.rows ?? [];
+  const entries = sales[key]?.tcg ?? [];
+  const printings = new Map(variants.map(variant => [variant.label, variant.market]));
+  for (const { printing } of [...rows, ...entries]) {
+    if (printing && !printings.has(printingLabel(printing))) printings.set(printingLabel(printing), null);
+  }
+  if (!printings.size) printings.set('', null);
+  const blank = '<span class="meta">—</span>';
+  const markup = [...printings].map(([label, market]) => {
+    const priced = rows.filter(row => row.printing === label);
+    const saved = entries.filter(sale => (sale.printing ? printingLabel(sale.printing) : '') === label)
+      .reverse().sort((a, b) => b.date.localeCompare(a.date));
+    const table = rawConditions.map(condition => {
+      const price = priced.find(row => row.condition === condition);
+      const sale = saved.find(row => row.condition === condition);
+      return '<tr><th scope="row">' + condition + '</th><td>' + (price ? priceNode(price) : blank) +
+        '</td><td>' + (sale ? priceNode(sale) + '<time class="meta" datetime="' + escape(sale.date) + '">' +
+          escape(sale.date) + '</time>' : blank) + '</td></tr>';
+    }).join('');
+    return '<section class="printing-prices"><h4>' + escape(label || 'Card condition') + '</h4>' +
+      '<table class="condition-prices" aria-label="' + escape(label ? label + ' condition prices' : 'Condition prices') +
+      '"><thead><tr><th scope="col">Condition</th><th scope="col">Market price</th><th scope="col">Last saved sale</th></tr></thead><tbody>' +
+      table + '</tbody></table>' +
+      (market && !priced.length ? '<div class="printing-market"><span class="meta">Printing market price · condition unspecified' +
+        (updated ? ' · ' + escape(updated) : '') + '</span>' + priceNode(market) + '</div>' : '') + '</section>';
+  }).join('');
+  const availability = live?.loading ? 'Checking condition prices…' :
+    live?.tcg?.status === 'unavailable' ? 'Condition prices are temporarily unavailable.' :
+    live?.tcg?.status === 'ready' ? 'Market prices are from TCGplayer. Saved sales are your records.' :
+    'Condition market prices are unavailable in CardSpot. Open TCGplayer for its latest sales.';
+  return { details: '<div class="price-details">' + markup + '<p class="meta price-note">' + availability + '</p></div>',
+    variants: [...printings.keys()].filter(Boolean).map(label => ({ label })) };
 }
 
 function soldComparisons(source, key, variants) {
@@ -176,7 +215,7 @@ function soldComparisons(source, key, variants) {
     b.sale.date.localeCompare(a.sale.date) || b.index - a.index);
   const list = rows.length ? '<ul class="sale-list">' + rows.map(({ sale, index }) =>
     '<li><div><strong>' + escape(sale.condition) + '</strong><div class="meta">' +
-    escape([sale.printing, sale.date].filter(Boolean).join(' · ')) + '</div></div>' + priceNode(sale) +
+    escape([sale.printing || (source.id === 'tcg' ? 'Printing unspecified' : ''), sale.date].filter(Boolean).join(' · ')) + '</div></div>' + priceNode(sale) +
     '<button class="outline" type="button" data-remove-sale="' + source.id + '" data-sale-index="' + index +
     '" aria-label="Remove ' + escape(source.name + ' sale from ' + sale.date) + '">Remove</button></li>'
   ).join('') + '</ul>' : '';
@@ -199,17 +238,22 @@ function soldComparisons(source, key, variants) {
 function sourceRow(source, key, live) {
   const savedPrice = notes[key]?.[source.id];
   const quote = live?.[source.id];
-  const tcg = source.id === 'tcg' ? tcgPrices(card) : null;
-  const details = tcg ? tcgPriceDetails(tcg) : '';
-  const price = savedPrice ? { ...savedPrice, label: 'Manual entry' } : quote?.price;
+  const tcg = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live, key) : null;
+  const details = tcg?.details ?? '';
+  const manual = savedPrice ? { ...savedPrice, label: 'Manual entry' } : null;
+  const price = source.id === 'pc' ? quote?.price ?? manual : manual ?? quote?.price;
+  const checking = live?.loading && ['tcg', 'pc', 'yyt', 'snkr'].includes(source.id);
   const value = price ? '<div><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>' :
-    '<span class="meta">' + (live?.loading ? 'Checking…' :
-      quote?.unavailable ? 'Source unavailable' : quote ? 'No exact price found' : tcg ? 'No feed prices available' : 'Open source for pricing') + '</span>';
+    '<span class="meta">' + (checking ? 'Checking…' :
+      quote?.unavailable || quote?.status === 'unavailable' ? 'Source unavailable' :
+      quote?.status === 'grade-unavailable' ? 'Open guide for this grade' :
+      quote?.status === 'not-configured' ? 'Live pricing requires licensed API access' :
+      quote ? 'No exact price found' : 'Open source for pricing') + '</span>';
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
     '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.price?.url || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
-    '</div>' + (price || (!details && source.id !== 'pc') ? '<div class="value">' + value + '</div>' : '') + '</div>' + details +
+    '</div>' + (price || !details ? '<div class="value">' + value + '</div>' : '') + '</div>' + details +
     (source.id === 'tcg' || source.id === 'pc' ? soldComparisons(source, key, tcg?.variants ?? []) : '') +
     '<details class="manual"><summary>' + (savedPrice ? 'Edit' : 'Enter') + ' ' + escape(source.name) + ' price</summary>' +
     '<form data-note="' + source.id + '"><input type="number" min="0.01" max="10000000" step="0.01" inputmode="decimal" required aria-label="' + escape(source.name) + ' price" placeholder="Amount" value="' + (savedPrice?.amount ?? '') + '">' +

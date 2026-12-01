@@ -134,19 +134,24 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .result-body h3 { font-size: 1rem; margin: 0 0 8px; }
 .source, .candidate { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .source strong { display: block; font-size: .94rem; }
-.source .value { text-align: right; white-space: nowrap; }
+.source .value { text-align: right; max-width: 42%; }
 .source .value b { font-size: 1.12rem; font-variant-numeric: tabular-nums; }
 .source a, .quiet { font-size: .875rem; font-weight: 700; }
 .price-details { padding: 10px 0; }
 .price-note { margin-top: 9px; }
 .printing-prices { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--raised); }
 .printing-prices h4, .sale-comparisons h4 { margin: 0 0 6px; font-size: .9rem; }
-.price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
-.price-grid dd { margin: 0; }
-.price-grid b, .sale-list b { font-variant-numeric: tabular-nums; }
-.market-metric { grid-column: 1 / -1; background: var(--tint); padding: 10px 12px; border-radius: 10px; }
-.market-metric dt { color: var(--purple); font-weight: 690; }
-.market-metric b { font-size: clamp(1.35rem, 4vw, 1.8rem); line-height: 1.25; }
+.condition-prices { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.condition-prices th, .condition-prices td { padding: 9px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.condition-prices th { text-align: left; }
+.condition-prices th:first-child { padding-left: 0; }
+.condition-prices td:last-child, .condition-prices thead th:last-child { padding-right: 0; }
+.condition-prices thead th { color: var(--muted); font-size: .75rem; font-weight: 650; }
+.condition-prices :is(td, thead th):not(:first-child) { text-align: right; }
+.condition-prices .meta { font-size: .72rem; }
+.condition-prices b, .printing-market b, .sale-list b { font-variant-numeric: tabular-nums; }
+.printing-market { margin-top: 10px; padding: 9px 10px; background: var(--tint); border-radius: 8px; }
+.printing-market b { font-size: 1.05rem; }
 .sale-comparisons h4 { margin-top: 10px; }
 .sale-list { margin: 0; padding: 0; list-style: none; }
 .sale-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }

@@ -5,6 +5,11 @@ export const sample = {
 };
 export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 
+export function tcgProductId(card) {
+  return Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
+    card.variants_detailed?.find(variant => variant.thirdParty?.tcgplayer)?.thirdParty.tcgplayer;
+}
+
 export async function withRequestTimeout(ms, request, parentSignal) {
   const control = new AbortController();
   const abort = () => control.abort();
@@ -54,8 +59,7 @@ export function artUrl(card, quality = 'low') {
 export function marketSources(card, lang, kind, grade) {
   const number = collectorNumber(card);
   const query = [card.name, cardSet(card), number].join(' ');
-  const product = Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
-    card.variants_detailed?.find(variant => variant.thirdParty?.tcgplayer)?.thirdParty.tcgplayer;
+  const product = tcgProductId(card);
   const chartQuery = [card.name, cardSet(card), card.localId, lang === 'ja' ? 'Japanese' : ''].filter(Boolean).join(' ');
   const priceCharting = {
     id: 'pc', name: 'PriceCharting', note: 'Price guide and completed sales by grade',
@@ -80,7 +84,7 @@ export function marketSources(card, lang, kind, grade) {
     ];
   }
   return [
-    { id: 'tcg', name: 'TCGplayer', note: 'Market and listing prices via TCGdex',
+    { id: 'tcg', name: 'TCGplayer', note: 'Market prices and completed sales by condition',
       linkText: 'View conditions and recent sales',
       url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
     priceCharting
@@ -89,24 +93,21 @@ export function marketSources(card, lang, kind, grade) {
 
 export function tcgPrices(card) {
   const { unit, updated, ...prices } = card.pricing?.tcgplayer ?? {};
-  const labels = {
-    normal: 'Normal', holofoil: 'Holofoil', reverseholofoil: 'Reverse Holofoil',
-    firstedition: '1st Edition', firsteditionholofoil: '1st Edition Holofoil',
-    unlimited: 'Unlimited', unlimitedholofoil: 'Unlimited Holofoil'
-  };
   const variants = Object.entries(prices).flatMap(([variant, values]) => {
-    const metrics = [
-      ['marketPrice', 'Market price'],
-      ['lowPrice', 'Listing low'],
-      ['midPrice', 'Listing mid'],
-      ['highPrice', 'Listing high'],
-      ['directLowPrice', 'Direct listing low']
-    ].flatMap(([field, label]) => {
-      const amount = values?.[field];
-      return Number.isFinite(amount) && amount > 0 ? [{ label, amount, currency: unit || 'USD' }] : [];
-    });
-    const label = labels[variant.toLowerCase().replace(/[-_\s]/g, '')] || variant;
-    return metrics.length ? [{ label, metrics }] : [];
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return [];
+    const amount = values.marketPrice;
+    return [{ label: printingLabel(variant), market: amount > 0 && Number.isFinite(amount) ? { amount, currency: unit || 'USD' } : null }];
   });
   return { variants, updated: typeof updated === 'string' ? updated.slice(0, 10) : '' };
+}
+
+export function printingLabel(value) {
+  const labels = {
+    normal: 'Normal', holofoil: 'Holofoil', holo: 'Holofoil', reverseholo: 'Reverse Holofoil',
+    reverseholofoil: 'Reverse Holofoil', firstedition: '1st Edition', '1stedition': '1st Edition',
+    firsteditionholofoil: '1st Edition Holofoil', '1steditionholofoil': '1st Edition Holofoil',
+    unlimited: 'Unlimited', unlimitedholofoil: 'Unlimited Holofoil'
+  };
+  const key = value.toLowerCase().replace(/[-_\s]/g, '');
+  return Object.hasOwn(labels, key) ? labels[key] : value;
 }
