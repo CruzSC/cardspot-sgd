@@ -94,7 +94,7 @@
           <div class="segmented" role="group" aria-label="Card type"><button data-kind="raw" aria-pressed="true">Raw</button><button data-kind="slab" aria-pressed="false">Slab</button></div>
         </div>
         <div class="capture" id="drop">
-          <img id="photo-preview" alt="Your card photo" hidden>
+          <canvas id="photo-preview" role="img" aria-label="Your card photo" hidden></canvas>
           <div id="viewfinder" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="frame-card"></span></div>
           <p id="capture-label">Frame one card</p>
           <span id="capture-hint">English and Japanese are detected automatically.</span>
@@ -106,11 +106,33 @@
         </div>
         <input type="file" accept="image/*" capture="environment" id="camera" hidden>
         <input type="file" accept="image/*" id="upload" hidden>
-        <dialog id="camera-dialog">
-          <h2>Camera</h2><video id="camera-video" autoplay muted playsinline></video>
+        <dialog id="camera-dialog" aria-labelledby="camera-title">
+          <h2 id="camera-title">Frame the card</h2>
+          <p class="meta">Keep all four corners inside the guide. Hold steady and tilt slightly if there’s glare.</p>
+          <div class="camera-stage">
+            <video id="camera-video" autoplay muted playsinline></video>
+            <div id="camera-guide" class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <p id="camera-status" class="status" role="status" hidden></p>
           <div class="actions"><button class="primary" id="capture-button" disabled>Capture card</button><button class="outline" id="close-camera">Close</button></div>
+          <button class="outline photo-alternative" id="native-camera" type="button">Use phone camera</button>
+        </dialog>
+        <dialog id="adjust-dialog" aria-labelledby="adjust-title">
+          <h2 id="adjust-title">Adjust photo</h2>
+          <p class="meta">Rotate the card upright, then drag the four dots to its corners. For slabs, include the label.</p>
+          <div id="crop-editor">
+            <canvas id="crop-image" aria-label="Photo to adjust"></canvas>
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon id="crop-outline"></polygon></svg>
+            <button class="crop-handle" type="button" aria-label="Top left corner"></button>
+            <button class="crop-handle" type="button" aria-label="Top right corner"></button>
+            <button class="crop-handle" type="button" aria-label="Bottom right corner"></button>
+            <button class="crop-handle" type="button" aria-label="Bottom left corner"></button>
+          </div>
+          <div class="actions"><button class="outline" id="rotate-photo" type="button">Rotate 90°</button><button class="outline" id="close-adjust" type="button">Cancel</button></div>
+          <button class="primary photo-alternative" id="scan-crop" type="button">Scan adjusted photo</button>
         </dialog>
         <p id="scan-status" class="status" role="status" hidden></p>
+        <div id="photo-actions" class="actions" hidden><button class="outline" id="adjust-photo" type="button">Adjust photo</button><button class="outline" id="retry-photo" type="button">Retry scan</button></div>
         <form id="search-form">
           <div class="search-heading">
             <label for="query">Search by name or number</label>

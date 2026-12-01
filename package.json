@@ -1,1 +1,14 @@
-{"private":true,"type":"module"}
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/prepare-scanner.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/jpn": "1.0.0",
+    "heic-to": "1.6.7",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0"
+  }
+}

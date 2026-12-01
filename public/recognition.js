@@ -171,7 +171,8 @@ export async function rankByArtwork(candidates, canvases, slab, controllerSignal
     candidates: ranked.map(row => row.candidate),
     score: first.score,
     likely: first.distance < 38 && (!ranked[1] || ranked[1].score - first.score >= 3),
-    plausible: first.distance < 65 || (first.distance < 85 && first.candidate.evidence > 5) || first.candidate.evidence >= 15,
-    suggest: first.candidate.evidence > 5 || first.distance < 75
+    plausible: first.distance < 65 || (first.distance < 85 && first.candidate.evidence >= 15) ||
+      first.candidate.evidence >= 30,
+    suggest: first.distance < 85 || (first.distance < 99 && first.candidate.evidence >= 15) || first.candidate.evidence >= 22
   };
 }

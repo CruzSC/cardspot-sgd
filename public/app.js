@@ -1,6 +1,7 @@
 import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
+import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
 
 const $ = selector => document.querySelector(selector);
@@ -34,7 +35,7 @@ let collection = read('collection', []);
 let rates = read('rates', {});
 let pending = {};
 let searchControl;
-let photoUrl;
+let selectedPhoto;
 let photoRevision = 0;
 let stream;
 let ocrScript;
@@ -47,6 +48,7 @@ function status(selector, message) {
 }
 function clearSearch() {
   searchControl?.abort();
+  $('#retry-photo').disabled = false;
   $('#matches').hidden = true;
   status('#search-status', '');
 }
@@ -391,6 +393,20 @@ function showCandidates(matches, likely = false) {
   $('#matches').hidden = false;
 }
 
+const katakanaWord = /^[\p{Script=Katakana}ー]{4,}$/u;
+
+function kanaPrefixes(word) {
+  const prefix = word.slice(0, 2);
+  const [first, second] = prefix.normalize('NFD').replace(/\p{M}/gu, '');
+  const alternatives = [prefix];
+  // Reflections can hide the marks that distinguish カ from ガ or ハ from パ.
+  for (const mark of ['\u3099', '\u309a']) {
+    alternatives.push((first + mark + second).normalize('NFC'), (first + second + mark).normalize('NFC'));
+  }
+  alternatives.push(first + second);
+  return [...new Set(alternatives)].filter(value => !/\p{M}/u.test(value));
+}
+
 async function findCatalogCandidates(parsed, language, signal, words = []) {
   const queries = [];
   if (parsed.number || parsed.name) {
@@ -403,8 +419,7 @@ async function findCatalogCandidates(parsed, language, signal, words = []) {
     const names = language === 'en'
       ? [...words.map(word => word + ' ex'), ...words]
       : [words[0] + 'ex', ...words, ...words.slice(0, 2)
-        .filter(word => /^[\p{Script=Katakana}ー]{4,}$/u.test(word))
-        .map(word => word.slice(0, 2))];
+        .filter(word => katakanaWord.test(word)).flatMap(kanaPrefixes)];
     queries.push(...[...new Set(names)].map(name => catalogMatches({ name }, language, signal, 100)));
   }
   const lists = await Promise.allSettled(queries);
@@ -439,12 +454,14 @@ async function search(raw) {
 
 function nameEvidence(name, words) {
   const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const foldKana = text => text.normalize('NFD').replace(/[\p{M}ー]/gu, '');
   const title = normalize(name.replace(/\s+-\s+.*$/, '')).replace(/(?:vmax|vstar|gx|ex)$/, '');
   return words.reduce((best, word, index) => {
     const token = normalize(word);
     if (!token) return best;
     if (title === token) return Math.max(best, 17 - 2 * index);
-    if (/^[\p{Script=Katakana}ー]{4,}$/u.test(token) && title.startsWith(token.slice(0, 2))) return Math.max(best, 7);
+    if (katakanaWord.test(token) && foldKana(title) === foldKana(token)) return Math.max(best, 15 - 2 * index);
+    if (katakanaWord.test(token) && title.startsWith(token.slice(0, 2))) return Math.max(best, 7);
     return token.length >= 3 && title.includes(token) ? Math.max(best, 5) : best;
   }, 0);
 }
@@ -455,11 +472,18 @@ async function findPhotoCandidates(found, canvases, slab, control) {
   const matches = await withRequestTimeout(11000, async signal => {
     const lists = await Promise.allSettled(['en', 'ja'].map(async language => {
       const words = found.words[language];
-      const cards = await findCatalogCandidates({ number }, language, signal, words);
+      const exact = number && set ? json(catalog + '/' + language + '/cards/' + encodeURIComponent(set + '-' + number), signal)
+        .catch(() => null) : null;
+      const [lookup, named] = await Promise.allSettled([exact, findCatalogCandidates({ number }, language, signal, words)]);
+      const printing = lookup.value;
+      if (!printing?.image && named.status === 'rejected') throw named.reason;
+      const cards = [...new Map([...(printing?.image ? [printing] : []), ...(named.value ?? [])]
+        .map(match => [match.id, match])).values()];
       return cards.map(match => ({
         match, language,
         evidence: nameEvidence(match.name, words) +
           (number && normalizeNumber(match.localId) === normalizeNumber(number) ? 12 : 0) +
+          (found.denominator && match.set?.cardCount?.official === Number(found.denominator) ? 5 : 0) +
           (set && match.id.toLowerCase().startsWith(set + '-') ? 24 : 0) +
           (languageHint === language ? 10 : 0)
       }));
@@ -485,7 +509,7 @@ function getOcr() {
   if (!ocrScript) {
     ocrScript = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+      script.src = scanAsset('tesseract.min.js');
       const failed = () => {
         clearTimeout(timeout);
         script.remove();
@@ -507,82 +531,108 @@ function getOcr() {
   return ocrScript;
 }
 
-function canvasFrom(element, width, height) {
-  const scale = Math.min(1, 1600 / Math.max(width, height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  canvas.getContext('2d').drawImage(element, 0, 0, canvas.width, canvas.height);
-  return canvas;
+function drawPhoto(target, source, maxEdge) {
+  const scale = Math.min(1, maxEdge / Math.max(source.width, source.height));
+  target.width = Math.max(1, Math.round(source.width * scale));
+  target.height = Math.max(1, Math.round(source.height * scale));
+  target.getContext('2d').drawImage(source, 0, 0, target.width, target.height);
 }
 
-async function scan(file) {
+async function openPhoto(file) {
   if (!file) return;
   const revision = ++photoRevision;
   clearSearch();
   card = null;
   example = false;
   renderResult();
-  const slab = kind === 'slab';
-  const photo = $('#photo-preview');
-  photo.hidden = true;
+  selectedPhoto = null;
+  $('#photo-preview').hidden = true;
+  $('#photo-actions').hidden = true;
   $('#viewfinder').hidden = false;
   $('#capture-label').textContent = 'Frame one card';
   $('#capture-hint').textContent = 'English and Japanese are detected automatically.';
-  if (photoUrl) URL.revokeObjectURL(photoUrl);
-  photoUrl = URL.createObjectURL(file);
-  photo.src = photoUrl;
   status('#scan-status', 'Opening your photo…');
+  let source;
   try {
-    await photo.decode();
+    source = await decodePhoto(file);
   } catch {
     if (revision === photoRevision) {
-      status('#scan-status', 'This photo could not be opened. Try a JPG or PNG.');
+      status('#scan-status', 'This photo could not be opened. Try Take photo or upload a JPG or PNG.');
     }
     return;
   }
-  if (revision !== photoRevision) return;
+  if (revision === photoRevision) selectPhoto(source);
+}
 
-  photo.hidden = false;
+function selectPhoto(source, corners = null) {
+  selectedPhoto = { source, corners, adjusted: null };
+  $('#photo-preview').hidden = false;
   $('#viewfinder').hidden = true;
-  $('#capture-label').textContent = 'Card photo selected';
-  $('#capture-hint').textContent = 'Photo recognition runs in this browser';
-  status('#scan-status', 'Reading your card. The first scan may take longer.');
+  $('#photo-actions').hidden = false;
+  $('#capture-label').textContent = 'Card photo';
+  $('#capture-hint').textContent = 'Adjust the corners or rotate the photo if the scan misses.';
+  scanPhoto();
+}
+
+async function scanPhoto() {
+  if (!selectedPhoto) return;
+  const { source, corners, adjusted } = selectedPhoto;
+  const revision = ++photoRevision;
+  const slab = kind === 'slab';
+  clearSearch();
+  const control = new AbortController();
+  searchControl = control;
+  $('#retry-photo').disabled = true;
+  card = null;
+  example = false;
+  renderResult();
+  status('#scan-status', 'Preparing the scanner…');
+  drawPhoto($('#photo-preview'), adjusted ?? source, 480);
   let worker;
   let finished = false;
   let timeout;
+  const stopped = new Promise(resolve => control.signal.addEventListener('abort', resolve, { once: true }));
   try {
-    const original = canvasFrom(photo, photo.naturalWidth, photo.naturalHeight);
-    const canvases = cardFrames(original, slab);
-    const tesseract = await getOcr();
-    if (revision !== photoRevision) return;
+    const tesseract = await Promise.race([getOcr(), stopped]);
+    if (control.signal.aborted) return;
+    const canvases = adjusted ? [adjusted] : cardFrames(source, slab);
+    if (!adjusted && corners && validCorners(corners)) {
+      canvases.splice(canvases.length - 1, 0, rectifyPhoto(source, corners, slab, .045));
+    }
     let failOcr;
     const ocrFailure = new Promise((_, reject) => {
       failOcr = reason => reject(new Error(String(reason)));
     });
     timeout = setTimeout(() => failOcr('OCR timed out'), 45000);
-    const startup = tesseract.createWorker(['jpn', 'eng'], undefined, {
+    const startup = tesseract.createWorker(slab ? ['eng', 'jpn'] : ['jpn', 'eng'], tesseract.OEM.LSTM_ONLY, {
+      workerPath: scanAsset('worker.min.js'),
+      corePath: scanAsset(''),
+      langPath: scanAsset('').slice(0, -1),
+      workerBlobURL: false,
       errorHandler: failOcr
     }).then(instance => {
-      if (finished) return instance.terminate();
+      if (finished || control.signal.aborted) return instance.terminate();
       worker = instance;
     });
-    await Promise.race([startup, ocrFailure]);
+    await Promise.race([startup, ocrFailure, stopped]);
     clearTimeout(timeout);
-    if (revision !== photoRevision) return;
+    if (control.signal.aborted) return;
 
-    const control = new AbortController();
-    searchControl = control;
     let fallback;
     let catalogFailed = false;
     for (const [index, canvas] of canvases.entries()) {
-      if (index) status('#scan-status', 'Checking another view of the photo…');
+      status('#scan-status', index ? 'Checking another view of the photo…' : 'Reading the card name and collector number…');
+      status('#search-status', '');
       timeout = setTimeout(() => failOcr('OCR timed out'), 30000);
-      const found = await Promise.race([readCard(worker, canvas, slab), ocrFailure]);
+      const found = await Promise.race([readCard(worker, canvas, slab), ocrFailure, stopped]);
       clearTimeout(timeout);
-      if (revision !== photoRevision) return;
-      if (found.grade) grade = found.grade;
-      if (found.number) $('#query').value = found.denominator ? found.number + '/' + found.denominator : found.number;
+      if (control.signal.aborted) return;
+      const query = $('#query');
+      if (!index && found.number && (!query.value || query.value === query.dataset.photoNumber)) {
+        const number = found.denominator ? found.number + '/' + found.denominator : found.number;
+        query.value = number;
+        query.dataset.photoNumber = number;
+      }
       status('#search-status', 'Checking English and Japanese card catalogs…');
       const ranked = await findPhotoCandidates(found, canvases, slab, control).catch(() => {
         catalogFailed = true;
@@ -590,33 +640,38 @@ async function scan(file) {
       });
       if (revision !== photoRevision || control.signal.aborted) return;
       if (ranked?.plausible) {
+        if (found.grade) grade = found.grade;
         showCandidates(ranked.candidates, ranked.likely);
         return status('#scan-status', 'Photo scanned. Confirm the card and its language below.' +
-          (slab ? ' Check the grader and grade against the slab label.' : ''));
+          (slab ? (found.grade ? ' Check the grader and grade against the label.' :
+            ' Set the grader and grade using the slab label.') : ''));
       }
-      if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = ranked;
+      if (ranked?.suggest && (!fallback || ranked.score < fallback.score)) fallback = { ...ranked, grade: found.grade };
     }
     if (fallback) {
+      if (fallback.grade) grade = fallback.grade;
       showCandidates(fallback.candidates);
-      return status('#scan-status', 'Check the suggested cards below or try a closer photo.');
+      return status('#scan-status', 'Check the suggested cards below. If none match, adjust the photo and scan again.');
     }
     status('#search-status', '');
-    if (catalogFailed) return status('#scan-status', 'The card catalogs did not respond. Try scanning again.');
-    status('#scan-status', 'Could not identify this photo. Try a close, straight photo of one card, or enter its name or number.');
+    if (catalogFailed) return status('#scan-status', 'The card catalogs did not respond. Use Retry scan to check the same photo again.');
+    status('#scan-status', 'No card match. Adjust the photo to the card’s corners, retake it in even light, or look up the name or number.');
   } catch {
-    if (revision === photoRevision) {
+    if (revision === photoRevision && !control.signal.aborted) {
       status('#search-status', '');
-      status('#scan-status', 'Photo recognition could not finish. Try again or search by name or number.');
+      status('#scan-status', worker ? 'The scanner could not finish. Try adjusting the photo or searching by name or number.' :
+        'The scanner could not start. Use Retry scan or look up the card by name or number.');
     }
   } finally {
     finished = true;
     clearTimeout(timeout);
+    if (revision === photoRevision) $('#retry-photo').disabled = false;
     if (worker) await worker.terminate().catch(() => {});
   }
 }
 
 for (const id of ['camera', 'upload']) $('#' + id).onchange = event => {
-  scan(event.target.files[0]);
+  openPhoto(event.target.files[0]);
   event.target.value = '';
 };
 $('#upload-button').onclick = () => $('#upload').click();
@@ -629,46 +684,129 @@ const cameraButton = $('#camera-button');
 const cameraDialog = $('#camera-dialog');
 const cameraVideo = $('#camera-video');
 const captureButton = $('#capture-button');
+const cameraGuide = $('#camera-guide');
+let cameraRequest = 0;
+
 cameraButton.onclick = async () => {
-  if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia) return $('#camera').click();
-  cameraButton.disabled = true;
-  status('#scan-status', '');
+  if (!navigator.mediaDevices?.getUserMedia || !cameraDialog.showModal) return $('#camera').click();
+  if (cameraDialog.open) return;
+  const request = ++cameraRequest;
+  captureButton.disabled = true;
+  cameraGuide.classList.toggle('slab', kind === 'slab');
+  cameraDialog.showModal();
+  status('#camera-status', 'Allow camera access to see the live preview.');
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const opened = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
       audio: false
     });
+    if (request !== cameraRequest || !cameraDialog.open) {
+      opened.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = opened;
     cameraVideo.srcObject = stream;
-    cameraDialog.showModal();
-    captureButton.disabled = cameraVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+    await cameraVideo.play();
   } catch {
-    closeCamera();
-    status('#scan-status', 'Camera unavailable. Upload a photo to scan.');
+    if (request !== cameraRequest || !cameraDialog.open) return;
+    stopCamera();
+    status('#camera-status', 'Live camera unavailable. Use phone camera below or upload a photo.');
   }
 };
-function closeCamera() {
+
+function stopCamera() {
+  cameraRequest++;
   stream?.getTracks().forEach(track => track.stop());
   cameraVideo.srcObject = null;
   stream = null;
   captureButton.disabled = true;
-  cameraButton.disabled = false;
 }
-cameraVideo.onplaying = () => { captureButton.disabled = false; };
-$('#close-camera').onclick = () => cameraDialog.close();
-cameraDialog.onclose = closeCamera;
-captureButton.onclick = () => {
-  if (cameraVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-  const frame = canvasFrom(cameraVideo, cameraVideo.videoWidth, cameraVideo.videoHeight);
-  frame.toBlob(photo => {
-    if (photo) scan(photo);
-    else status('#scan-status', 'Could not save the camera photo. Try taking it again.');
-  }, 'image/jpeg', .92);
+function dismissCamera() {
+  stopCamera();
   cameraDialog.close();
+}
+cameraVideo.onplaying = () => {
+  if (!cameraDialog.open || !stream) return;
+  captureButton.disabled = false;
+  status('#camera-status', '');
 };
+$('#close-camera').onclick = dismissCamera;
+cameraDialog.onclose = () => {
+  if (!cameraDialog.open) stopCamera();
+};
+$('#native-camera').onclick = () => {
+  dismissCamera();
+  $('#camera').click();
+};
+captureButton.onclick = () => {
+  if (!cameraDialog.open || !cameraVideo.videoWidth ||
+      cameraVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  const corners = guideCorners(cameraVideo, cameraGuide);
+  const frame = canvasFrom(cameraVideo, cameraVideo.videoWidth, cameraVideo.videoHeight);
+  dismissCamera();
+  selectPhoto(frame, corners);
+};
+
+const adjustDialog = $('#adjust-dialog');
+const cropImage = $('#crop-image');
+const handles = $$('.crop-handle');
+let cropSource;
+let cropPoints;
+
+function drawPoints() {
+  $('#crop-outline').setAttribute('points', cropPoints.map(([x, y]) => x * 100 + ',' + y * 100).join(' '));
+  handles.forEach((handle, index) => {
+    const [x, y] = cropPoints[index];
+    handle.style.left = x * 100 + '%';
+    handle.style.top = y * 100 + '%';
+  });
+}
+
+$('#adjust-photo').onclick = () => {
+  if (!selectedPhoto) return;
+  cropSource = selectedPhoto.source;
+  cropPoints = selectedPhoto.corners ?? bounds(.1, .07, .9, .93);
+  drawPhoto(cropImage, cropSource, 850);
+  drawPoints();
+  adjustDialog.showModal();
+};
+$('#close-adjust').onclick = () => adjustDialog.close();
+$('#rotate-photo').onclick = () => {
+  cropSource = rotatePhoto(cropSource);
+  cropPoints = [cropPoints[3], ...cropPoints.slice(0, 3)].map(([x, y]) => [1 - y, x]);
+  drawPhoto(cropImage, cropSource, 850);
+  drawPoints();
+};
+for (const [index, handle] of handles.entries()) {
+  handle.onpointerdown = event => handle.setPointerCapture(event.pointerId);
+  handle.onpointermove = event => {
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    const box = cropImage.getBoundingClientRect();
+    cropPoints = adjustCorner(cropPoints, index, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+    drawPoints();
+  };
+  handle.onkeydown = event => {
+    const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (!Object.hasOwn(offsets, event.key)) return;
+    event.preventDefault();
+    const [dx, dy] = offsets[event.key];
+    const step = event.shiftKey ? .04 : .01;
+    const [x, y] = cropPoints[index];
+    cropPoints = adjustCorner(cropPoints, index, x + dx * step, y + dy * step);
+    drawPoints();
+  };
+}
+$('#scan-crop').onclick = () => {
+  const adjusted = rectifyPhoto(cropSource, cropPoints, kind === 'slab');
+  selectedPhoto = { source: cropSource, corners: cropPoints, adjusted };
+  adjustDialog.close();
+  scanPhoto();
+};
+$('#retry-photo').onclick = scanPhoto;
 const drop = $('#drop');
 drop.ondragover = event => { event.preventDefault(); drop.classList.add('drag'); };
 drop.ondragleave = () => drop.classList.remove('drag');
-drop.ondrop = event => { event.preventDefault(); drop.classList.remove('drag'); scan(event.dataTransfer.files[0]); };
+drop.ondrop = event => { event.preventDefault(); drop.classList.remove('drag'); openPhoto(event.dataTransfer.files[0]); };
 
 renderResult();
 refreshCard(sample, 'en');
