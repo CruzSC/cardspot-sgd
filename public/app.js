@@ -1,6 +1,7 @@
 import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
+import { updateWalkthrough } from './walkthrough.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -49,18 +50,33 @@ function clearSearch() {
   $('#matches').hidden = true;
   status('#search-status', '');
 }
-function tabs(tab) {
+const pages = ['how-it-works', 'scan', 'collection'];
+function tabs(tab, updateLocation = true) {
   const changed = $('#' + tab).hidden;
-  for (const key of ['scan', 'collection']) $('#' + key).hidden = key !== tab;
+  for (const key of pages) $('#' + key).hidden = key !== tab;
   for (const button of $$('[data-tab]')) {
     const active = button.dataset.tab === tab;
     button.setAttribute('aria-pressed', active);
     button.classList.toggle('active', active);
   }
+  if (updateLocation && location.hash !== '#' + tab) history.pushState(null, '', '#' + tab);
   if (tab === 'collection') renderCollection();
   if (changed) window.scrollTo(0, 0);
+  if (tab === 'how-it-works') updateWalkthrough();
 }
 for (const button of $$('[data-tab]')) button.onclick = () => tabs(button.dataset.tab);
+for (const button of $$('[data-launch]')) button.onclick = () => {
+  const tab = button.dataset.launch;
+  tabs(tab);
+  $('[data-tab="' + tab + '"]').focus({ preventScroll: true });
+};
+
+function openLinkedPage() {
+  const tab = location.hash.slice(1);
+  tabs(pages.includes(tab) ? tab : 'how-it-works', false);
+}
+window.addEventListener('hashchange', openLinkedPage);
+openLinkedPage();
 
 function setLang(value) {
   if (lang === value) return;
