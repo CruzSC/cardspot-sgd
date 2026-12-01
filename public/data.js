@@ -7,6 +7,7 @@ export const sample = {
 export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 const priceChartingPages = {
   'en:swsh7-215': 'pokemon-evolving-skies/umbreon-vmax-215',
+  'en:xy9-123': 'pokemon-breakpoint/gyarados-ex-123',
   'en:sv03.5-199': 'pokemon-scarlet-%26-violet-151/charizard-ex-199',
   'ja:sv2a-201': 'pokemon-japanese-scarlet-%26-violet-151/charizard-ex-201'
 };

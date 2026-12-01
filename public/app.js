@@ -145,7 +145,7 @@ function currentQuotes() {
         marketQuotes.set(key, result);
       }).catch(() => {
         const failed = { status: 'unavailable' };
-        marketQuotes.set(key, { tcg: failed, pc: failed });
+        marketQuotes.set(key, { tcg: failed, pc: failed, ebay: failed });
       }).finally(() => { if (card && itemKey() === key) renderResult(); });
     }
     return marketQuotes.get(key);
@@ -184,8 +184,11 @@ function tcgPriceDetails({ variants, updated }, live) {
       (market && !table ? '<div class="printing-market"><span class="meta">Printing market price · condition unspecified' +
         (updated ? ' · ' + escape(updated) : '') + '</span>' + priceNode(market) + '</div>' : '') + '</section>';
   }).join('');
-  const availability = live?.loading ? 'Checking condition prices…' : rows.length ? '' :
-    'Open TCGplayer for the latest sale by condition.';
+  const attribution = rows.length && live.tcg.provider === 'TCGTracking' ?
+    '<a target="_blank" rel="noopener noreferrer" href="https://openapi.tcgtracking.com/">TCGplayer market prices via TCGTracking</a>' +
+      (live.tcg.updated ? ' · Updated ' + escape(live.tcg.updated) : '') : '';
+  const availability = live?.loading ? 'Checking condition prices…' : rows.length ? attribution :
+    'No condition prices for this printing right now. Open TCGplayer for its latest prices and sales.';
   return '<div class="price-details">' + markup +
     (availability ? '<p class="meta price-note">' + availability + '</p>' : '') + '</div>';
 }
@@ -194,11 +197,18 @@ function sourceRow(source, live) {
   const quote = live?.[source.id];
   const details = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live) : '';
   const price = quote?.price;
-  const checking = live?.loading && ['pc', 'yyt', 'snkr'].includes(source.id);
-  const value = price ? '<div class="value"><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>' :
-    checking ? '<span class="meta">Checking price…</span>' : '';
+  const ebay = source.id === 'ebay';
+  const checking = live?.loading && (lang === 'en' ? ['pc', 'ebay'] : ['yyt', 'snkr']).includes(source.id);
+  const missing = checking ? 'Checking price…' :
+    quote?.status === 'not-configured' ? (ebay ? 'Completed-sale feed unavailable' : 'PriceCharting feed unavailable') :
+    quote?.status === 'unavailable' ? 'Price feed temporarily unavailable' :
+    quote?.status === 'no-match' ? (ebay ? 'No verified recent sale' : 'No exact price found') :
+    quote?.status === 'grade-unavailable' ? 'Price for this grade is on the guide' : '';
+  const value = price ? '<div class="value"><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) +
+    (ebay && price.url ? '<a target="_blank" rel="noopener noreferrer" href="' + escape(price.url) + '">View this sale</a>' : '') + '</div>' :
+    missing ? '<span class="meta value">' + missing + '</span>' : '';
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
-    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.price?.url || source.url) + '">' +
+    '</div><a target="_blank" rel="noopener noreferrer" href="' + escape((!ebay && price?.url) || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
     '</div>' + value + '</div>' + details;
