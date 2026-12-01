@@ -59,19 +59,35 @@ export function artUrl(card, quality = 'low') {
 export function marketSources(card, lang, kind, grade) {
   const number = collectorNumber(card);
   const query = [card.name, cardSet(card), number].join(' ');
+  const chartSet = lang === 'en' && card.id.startsWith('sv03.5-') ? 'Scarlet & Violet 151' : cardSet(card);
   const product = tcgProductId(card);
-  const chartQuery = [card.name, cardSet(card), card.localId, lang === 'ja' ? 'Japanese' : ''].filter(Boolean).join(' ');
+  const japanese151 = lang === 'ja' && card.id.toLowerCase().startsWith('sv2a-');
+  const chartQuery = lang === 'ja' ? ['Pokémon', 'Japanese', japanese151 ? 'Scarlet Violet 151' : card.set?.id || chartSet, '#' + card.localId].join(' ') :
+    [card.name, chartSet, '#' + card.localId].join(' ');
+  const chartPage = card.id === sample.id && lang === 'en' ? 'pokemon-scarlet-%26-violet-151/charizard-ex-199' :
+    japanese151 && card.localId === '201' ? 'pokemon-japanese-scarlet-%26-violet-151/charizard-ex-201' : '';
   const priceCharting = {
-    id: 'pc', name: 'PriceCharting', note: 'Price guide and completed sales by grade',
-    linkText: 'View price guide and sales',
-    url: card.id === sample.id && lang === 'en'
-      ? 'https://www.pricecharting.com/game/pokemon-scarlet-%26-violet-151/charizard-ex-199'
+    id: 'pc', name: 'PriceCharting', note: 'Price guide and past sales by grade',
+    linkText: 'Open PriceCharting guide & sales',
+    url: chartPage
+      ? 'https://www.pricecharting.com/game/' + chartPage
       : 'https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(chartQuery)
   };
+  const ebayCard = lang === 'ja' ? ['Pokémon', 'Japanese', card.set?.id || cardSet(card), number].join(' ') :
+    [card.name, chartSet, number].join(' ');
+  const ebayQuery = [ebayCard, kind === 'slab' ? grade : '-PSA -CGC -BGS -SGC -TAG -slab',
+    lang === 'en' ? '-Japanese -Korean -Chinese' : '-Korean -Chinese'].join(' ');
+  const ebay = {
+    id: 'ebay', name: 'eBay', note: 'Sold listings, newest first',
+    linkText: 'Open eBay sold listings',
+    url: 'https://www.ebay.com/sch/i.html?' + new URLSearchParams({
+      _nkw: ebayQuery, LH_Sold: '1', LH_Complete: '1', _sop: '13'
+    })
+  };
   if (kind === 'slab') {
-    const gradedQuery = [query, grade, lang === 'ja' ? 'Japanese' : 'English'].filter(Boolean).join(' ');
+    const gradedQuery = [ebayCard, grade].filter(Boolean).join(' ');
     return [
-      { id: 'ebay', name: 'eBay', note: 'Sold and completed listings', url: 'https://www.ebay.com/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw=' + encodeURIComponent(gradedQuery) },
+      ebay,
       priceCharting,
       { id: 'alt', name: 'Alt', note: 'Graded-card market data', url: 'https://alt.xyz/', lookup: gradedQuery },
       { id: 'ladder', name: 'Card Ladder', note: 'Sales history · Pro access may apply', url: 'https://app.cardladder.com/sales-history', lookup: gradedQuery }
@@ -79,15 +95,18 @@ export function marketSources(card, lang, kind, grade) {
   }
   if (lang === 'ja') {
     return [
-      { id: 'yyt', name: 'YYT / Yuyutei', note: 'Japanese shop prices', url: 'https://yuyu-tei.jp/sell/poc/s/search?search_word=' + encodeURIComponent(number) },
-      { id: 'snkr', name: 'SNKRDUNK', note: 'Japanese marketplace', url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent(card.name + ' ' + number) }
+      ebay,
+      priceCharting,
+      { id: 'snkr', name: 'SNKRDUNK', note: 'Japanese listings and product sales history', url: 'https://snkrdunk.com/search?keywords=' + encodeURIComponent(card.name + ' ' + number) },
+      { id: 'yyt', name: 'YYT / Yuyutei', note: 'Japanese shop asking prices', url: 'https://yuyu-tei.jp/sell/poc/s/search?search_word=' + encodeURIComponent(number) }
     ];
   }
   return [
-    { id: 'tcg', name: 'TCGplayer', note: 'Market prices and completed sales by condition',
-      linkText: 'View conditions and recent sales',
+    { id: 'tcg', name: 'TCGplayer', note: 'Most recent sale and market price by condition on TCGplayer',
+      linkText: product ? 'Open TCGplayer sales history' : 'Find this card on TCGplayer',
       url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
-    priceCharting
+    priceCharting,
+    ebay
   ];
 }
 

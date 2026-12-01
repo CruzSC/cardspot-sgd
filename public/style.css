@@ -46,10 +46,6 @@ a { color: var(--purple); }
   border-radius: 3px;
 }
 .icon-scan::after { content: ""; position: absolute; inset: 4px 6px; border: 1px solid currentColor; border-radius: 2px; }
-.icon-stack::before, .icon-stack::after { content: ""; position: absolute; width: 10px; height: 13px; border: 1.5px solid currentColor; border-radius: 3px; }
-.icon-stack::before { top: 1px; left: 1px; transform: rotate(-12deg); }
-.icon-stack::after { top: 3px; left: 6px; background: var(--inset); }
-.nav.active .icon-stack::after { background: var(--tint); }
 .icon-photo { border: 1.5px solid currentColor; border-radius: 4px; overflow: hidden; }
 .icon-photo::before { content: ""; position: absolute; width: 3px; height: 3px; border-radius: 50%; background: currentColor; top: 3px; right: 3px; }
 .icon-photo::after { content: ""; position: absolute; width: 11px; height: 11px; transform: rotate(45deg); border: 1.5px solid currentColor; border-radius: 2px; top: 8px; left: 1px; }
@@ -140,7 +136,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .price-details { padding: 10px 0; }
 .price-note { margin-top: 9px; }
 .printing-prices { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--raised); }
-.printing-prices h4, .sale-comparisons h4 { margin: 0 0 6px; font-size: .9rem; }
+.printing-prices h4 { margin: 0 0 6px; font-size: .9rem; }
 .condition-prices { width: 100%; border-collapse: collapse; font-size: .82rem; }
 .condition-prices th, .condition-prices td { padding: 9px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .condition-prices th { text-align: left; }
@@ -149,37 +145,14 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .condition-prices thead th { color: var(--muted); font-size: .75rem; font-weight: 650; }
 .condition-prices :is(td, thead th):not(:first-child) { text-align: right; }
 .condition-prices .meta { font-size: .72rem; }
-.condition-prices b, .printing-market b, .sale-list b { font-variant-numeric: tabular-nums; }
+.condition-prices b, .printing-market b { font-variant-numeric: tabular-nums; }
 .printing-market { margin-top: 10px; padding: 9px 10px; background: var(--tint); border-radius: 8px; }
 .printing-market b { font-size: 1.05rem; }
-.sale-comparisons h4 { margin-top: 10px; }
-.sale-list { margin: 0; padding: 0; list-style: none; }
-.sale-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.sale-list strong { font-size: .9rem; }
-.sale-list .outline { padding-inline: 8px; }
-.manual { margin: 0; border-bottom: 1px solid var(--line); }
-.manual summary { color: var(--purple); cursor: pointer; font-weight: 700; padding: 10px 0; font-size: .875rem; }
-.manual form { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 6px; margin: 0 0 9px; }
-.manual form input { width: 100%; }
-.manual .sale-form { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; }
-.sale-form label { display: grid; min-width: 0; gap: 4px; }
-.sale-form select { width: 100%; }
-.remove-note { margin-bottom: 8px; }
 .grade-row { display: flex; gap: 8px; align-items: center; margin: 9px 0 13px; flex-wrap: wrap; }
 .grade-row select { padding: 7px 8px; }
-#save { margin-top: 15px; width: 100%; }
 .candidate { width: 100%; justify-content: start; border: 0; border-bottom: 1px solid var(--line); text-align: left; background: var(--surface); color: var(--ink); }
 .candidate:hover { background: var(--raised); }
 .candidate img { width: 38px; border-radius: 4px; }
-#saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 185px), 1fr)); gap: 12px; }
-.saved-row { display: flex; flex-direction: column; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); }
-.saved-art { display: grid; place-items: center; min-height: 120px; background: var(--inset); border-radius: 10px; padding: 10px; }
-.saved-art img { display: block; max-width: 100%; height: 145px; object-fit: contain; border-radius: 5px; }
-.saved-card-info { flex: 1; padding: 10px 2px; }
-.saved-card-info h3 { margin: 0 0 4px; font-size: 1rem; overflow-wrap: anywhere; }
-.saved-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.saved-actions button { flex: 1; padding-inline: 8px; min-height: 44px; font-size: .78rem; }
-#saved > .meta { grid-column: 1 / -1; }
 footer { text-align: center; padding: 12px 20px 24px; font-size: .8rem; }
 dialog { width: min(500px,calc(100% - 24px)); max-height: calc(100% - 24px); border-radius: 18px; border: 1px solid var(--line); padding: 18px; background: var(--surface); color: var(--ink); }
 dialog::backdrop { background: #08060ccc; }
@@ -207,9 +180,7 @@ dialog::backdrop { background: #08060ccc; }
   .intro { margin-bottom: 18px; }
   .capture { min-height: 245px; }
   .viewfinder { width: 98px; }
-  #saved { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .saved-art img { height: 110px; }
 }
-@media (max-width: 400px) { .nav,.currency,.chip { padding: 7px 9px; } .sale-list li { grid-template-columns: minmax(0, 1fr) auto; } .sale-list .outline { grid-column: 2; justify-self: end; } }
+@media (max-width: 400px) { .nav,.currency,.chip { padding: 7px 9px; } }
 .copy { border: 0; padding: 0; margin-left: 8px; background: transparent; color: var(--purple); text-decoration: underline; }
 .identity > div:last-child { grid-column: -2 / -1; }

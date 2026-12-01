@@ -1,4 +1,4 @@
-import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, printingLabel, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
+import { catalog, sample, parseQuery, collectorNumber, identityText, artUrl, marketSources, rawConditions, tcgPrices, withRequestTimeout } from './data.js';
 import { readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
@@ -9,14 +9,6 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const format = (amount, currency = 'SGD') => new Intl.NumberFormat('en-SG', { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
-function read(key, fallback) {
-  try { return JSON.parse(localStorage.getItem('cardspot:' + key)) ?? fallback; }
-  catch { return fallback; }
-}
-function write(key, value) {
-  try { localStorage.setItem('cardspot:' + key, JSON.stringify(value)); return true; }
-  catch { return false; }
-}
 async function json(url, signal) {
   if (!signal) return withRequestTimeout(10000, signal => json(url, signal));
   const response = await fetch(url, { signal });
@@ -29,11 +21,8 @@ let kind = 'raw';
 let grade = { company: 'PSA', score: '10' };
 let card = sample;
 let example = true;
-let notes = read('notes', {});
-let sales = read('sales', {});
-let collection = read('collection', []);
-let rates = read('rates', {});
-let pending = {};
+const rates = {};
+const pending = {};
 let searchControl;
 let selectedPhoto;
 let photoRevision = 0;
@@ -53,7 +42,7 @@ function clearSearch() {
   $('#matches').hidden = true;
   status('#search-status', '');
 }
-const pages = ['how-it-works', 'scan', 'collection'];
+const pages = ['how-it-works', 'scan'];
 function tabs(tab, updateLocation = true) {
   const changed = $('#' + tab).hidden;
   for (const key of pages) $('#' + key).hidden = key !== tab;
@@ -63,7 +52,6 @@ function tabs(tab, updateLocation = true) {
     button.classList.toggle('active', active);
   }
   if (updateLocation && location.hash !== '#' + tab) history.pushState(null, '', '#' + tab);
-  if (tab === 'collection') renderCollection();
   if (changed) window.scrollTo(0, 0);
   if (tab === 'how-it-works') updateWalkthrough();
 }
@@ -76,6 +64,10 @@ for (const button of $$('[data-launch]')) button.onclick = () => {
 
 function openLinkedPage() {
   const tab = location.hash.slice(1);
+  if (tab === 'collection') {
+    history.replaceState(null, '', '#scan');
+    return tabs('scan', false);
+  }
   tabs(pages.includes(tab) ? tab : 'how-it-works', false);
 }
 window.addEventListener('hashchange', openLinkedPage);
@@ -115,7 +107,6 @@ function rateFor(currency) {
     pending[currency] = json('https://api.frankfurter.dev/v2/rate/' + currency + '/SGD').then(rate => {
       if (!Number.isFinite(rate.rate) || rate.rate <= 0) throw new Error('Invalid exchange rate');
       rates[currency] = { ...rate, checked: Date.now() };
-      write('rates', rates);
     }).catch(() => {}).finally(() => {
       pending[currency] = null;
       refreshValues();
@@ -174,92 +165,45 @@ function currentQuotes() {
   }
   return quotes.get(card.id);
 }
-function tcgPriceDetails({ variants, updated }, live, key) {
+function tcgPriceDetails({ variants, updated }, live) {
   const rows = live?.tcg?.rows ?? [];
-  const entries = sales[key]?.tcg ?? [];
   const printings = new Map(variants.map(variant => [variant.label, variant.market]));
-  for (const { printing } of [...rows, ...entries]) {
-    if (printing && !printings.has(printingLabel(printing))) printings.set(printingLabel(printing), null);
+  for (const { printing } of rows) {
+    if (!printings.has(printing)) printings.set(printing, null);
   }
-  if (!printings.size) printings.set('', null);
-  const blank = '<span class="meta">—</span>';
   const markup = [...printings].map(([label, market]) => {
     const priced = rows.filter(row => row.printing === label);
-    const saved = entries.filter(sale => (sale.printing ? printingLabel(sale.printing) : '') === label)
-      .reverse().sort((a, b) => b.date.localeCompare(a.date));
-    const table = rawConditions.map(condition => {
+    if (!priced.length && !market) return '';
+    const table = priced.length ? rawConditions.map(condition => {
       const price = priced.find(row => row.condition === condition);
-      const sale = saved.find(row => row.condition === condition);
-      return '<tr><th scope="row">' + condition + '</th><td>' + (price ? priceNode(price) : blank) +
-        '</td><td>' + (sale ? priceNode(sale) + '<time class="meta" datetime="' + escape(sale.date) + '">' +
-          escape(sale.date) + '</time>' : blank) + '</td></tr>';
-    }).join('');
-    return '<section class="printing-prices"><h4>' + escape(label || 'Card condition') + '</h4>' +
-      '<table class="condition-prices" aria-label="' + escape(label ? label + ' condition prices' : 'Condition prices') +
-      '"><thead><tr><th scope="col">Condition</th><th scope="col">Market price</th><th scope="col">Last saved sale</th></tr></thead><tbody>' +
-      table + '</tbody></table>' +
-      (market && !priced.length ? '<div class="printing-market"><span class="meta">Printing market price · condition unspecified' +
+      return '<tr><th scope="row">' + condition + '</th><td>' +
+        (price ? priceNode(price) : '<span class="meta">—</span>') + '</td></tr>';
+    }).join('') : '';
+    return '<section class="printing-prices"><h4>' + escape(label) + '</h4>' +
+      (table ? '<table class="condition-prices" aria-label="' + escape(label + ' condition prices') +
+        '"><thead><tr><th scope="col">Condition</th><th scope="col">Market price</th></tr></thead><tbody>' +
+        table + '</tbody></table>' : '') +
+      (market && !table ? '<div class="printing-market"><span class="meta">Printing market price · condition unspecified' +
         (updated ? ' · ' + escape(updated) : '') + '</span>' + priceNode(market) + '</div>' : '') + '</section>';
   }).join('');
-  const availability = live?.loading ? 'Checking condition prices…' :
-    live?.tcg?.status === 'unavailable' ? 'Condition prices are temporarily unavailable.' :
-    live?.tcg?.status === 'ready' ? 'Market prices are from TCGplayer. Saved sales are your records.' :
-    'Condition market prices are unavailable in CardSpot. Open TCGplayer for its latest sales.';
-  return { details: '<div class="price-details">' + markup + '<p class="meta price-note">' + availability + '</p></div>',
-    variants: [...printings.keys()].filter(Boolean).map(label => ({ label })) };
+  const availability = live?.loading ? 'Checking condition prices…' : rows.length ? '' :
+    'Open TCGplayer for the latest sale by condition.';
+  return '<div class="price-details">' + markup +
+    (availability ? '<p class="meta price-note">' + availability + '</p>' : '') + '</div>';
 }
 
-function soldComparisons(source, key, variants) {
-  const entries = sales[key]?.[source.id] ?? [];
-  const rows = entries.map((sale, index) => ({ sale, index })).sort((a, b) =>
-    b.sale.date.localeCompare(a.sale.date) || b.index - a.index);
-  const list = rows.length ? '<ul class="sale-list">' + rows.map(({ sale, index }) =>
-    '<li><div><strong>' + escape(sale.condition) + '</strong><div class="meta">' +
-    escape([sale.printing || (source.id === 'tcg' ? 'Printing unspecified' : ''), sale.date].filter(Boolean).join(' · ')) + '</div></div>' + priceNode(sale) +
-    '<button class="outline" type="button" data-remove-sale="' + source.id + '" data-sale-index="' + index +
-    '" aria-label="Remove ' + escape(source.name + ' sale from ' + sale.date) + '">Remove</button></li>'
-  ).join('') + '</ul>' : '';
-  const printings = [...new Set(variants.map(variant => variant.label))];
-  const conditions = source.id === 'pc' ? ['Ungraded (condition unspecified)', ...rawConditions] : rawConditions;
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Singapore', dateStyle: 'short' }).format(new Date());
-  return '<div class="sale-comparisons">' +
-    (list ? '<h4>Saved sales</h4>' + list : '') +
-    '<details class="manual"><summary>Record a completed ' + escape(source.name) + ' sale</summary>' +
-    '<form class="sale-form" data-sale="' + source.id + '">' +
-    (kind === 'raw' ? '<label>Condition<select name="condition">' + options(conditions, conditions[0]) + '</select></label>' : '') +
-    (source.id === 'tcg' && printings.length
-      ? '<label>Printing<select name="printing">' + options(printings, printings[0]) + '</select></label>' : '') +
-    '<label>Sale date<input type="date" name="date" max="' + today + '" required></label>' +
-    '<label>Sale price<input type="number" name="amount" min="0.01" max="10000000" step="0.01" inputmode="decimal" required></label>' +
-    '<label>Original currency<select name="currency">' + options(['USD', 'JPY', 'SGD'], 'USD') + '</select></label>' +
-    '<button class="outline">Save sale</button></form></details></div>';
-}
-
-function sourceRow(source, key, live) {
-  const savedPrice = notes[key]?.[source.id];
+function sourceRow(source, live) {
   const quote = live?.[source.id];
-  const tcg = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live, key) : null;
-  const details = tcg?.details ?? '';
-  const manual = savedPrice ? { ...savedPrice, label: 'Manual entry' } : null;
-  const price = source.id === 'pc' ? quote?.price ?? manual : manual ?? quote?.price;
-  const checking = live?.loading && ['tcg', 'pc', 'yyt', 'snkr'].includes(source.id);
-  const value = price ? '<div><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>' :
-    '<span class="meta">' + (checking ? 'Checking…' :
-      quote?.unavailable || quote?.status === 'unavailable' ? 'Source unavailable' :
-      quote?.status === 'grade-unavailable' ? 'Open guide for this grade' :
-      quote?.status === 'not-configured' ? 'Live pricing requires licensed API access' :
-      quote ? 'No exact price found' : 'Open source for pricing') + '</span>';
+  const details = source.id === 'tcg' ? tcgPriceDetails(tcgPrices(card), live) : '';
+  const price = quote?.price;
+  const checking = live?.loading && ['pc', 'yyt', 'snkr'].includes(source.id);
+  const value = price ? '<div class="value"><span class="meta">' + escape(price.label) + '</span>' + priceNode(price) + '</div>' :
+    checking ? '<span class="meta">Checking price…</span>' : '';
   return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
     '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.price?.url || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
     (source.lookup ? '<button type="button" class="copy quiet" data-lookup="' + escape(source.lookup) + '">Copy search</button>' : '') +
-    '</div>' + (price || !details ? '<div class="value">' + value + '</div>' : '') + '</div>' + details +
-    (source.id === 'tcg' || source.id === 'pc' ? soldComparisons(source, key, tcg?.variants ?? []) : '') +
-    '<details class="manual"><summary>' + (savedPrice ? 'Edit' : 'Enter') + ' ' + escape(source.name) + ' price</summary>' +
-    '<form data-note="' + source.id + '"><input type="number" min="0.01" max="10000000" step="0.01" inputmode="decimal" required aria-label="' + escape(source.name) + ' price" placeholder="Amount" value="' + (savedPrice?.amount ?? '') + '">' +
-    '<select aria-label="Original currency">' + options(['USD', 'JPY', 'SGD'], savedPrice?.currency || (lang === 'ja' && kind === 'raw' ? 'JPY' : 'USD')) +
-    '</select><button class="outline">Save price</button></form>' +
-    (savedPrice ? '<button class="outline remove-note" data-remove-note="' + source.id + '">Remove price</button>' : '') + '</details>';
+    '</div>' + value + '</div>' + details;
 }
 
 function renderResult() {
@@ -269,7 +213,6 @@ function renderResult() {
     view.innerHTML = '<p class="meta">Scan a photo or search the catalog to compare prices.</p>';
     return;
   }
-  const key = itemKey();
   const gradeLabel = grade.company + ' ' + grade.score;
   const live = currentQuotes();
   const sources = marketSources(card, lang, kind, gradeLabel);
@@ -278,10 +221,8 @@ function renderResult() {
     options(['10','9.5','9','8.5','8','7.5','7','6.5','6','5.5','5','4.5','4','3.5','3','2.5','2','1.5','1','Authentic'], grade.score) + '</select></div>' : '';
   view.innerHTML = '<div class="identity">' + image(card, card.name, 'art') + '<div><h3>' + escape(card.name) + '</h3><p class="meta">' +
     escape(identityText(card, lang)) + '</p><p class="meta">' + escape(kind === 'slab' ? gradeLabel : 'Raw card') + '</p></div></div>' +
-    '<div class="result-body"><h3>' + (kind === 'slab' ? 'Graded comps' : 'Raw prices') + '</h3>' + gradePickers +
-    sources.map(source => sourceRow(source, key, live)).join('') + '<p class="status" id="note-status" role="status" hidden></p>' +
-    '<button class="primary" id="save">' + (collection.some(item => item.key === key) ? 'Saved in collection' : 'Save to collection') + '</button>' +
-    '<p class="status" id="save-status" role="status" hidden></p></div>';
+    '<div class="result-body"><h3>' + (kind === 'slab' ? 'Graded prices and recent sales' : 'Prices and recent sales') + '</h3>' + gradePickers +
+    sources.map(source => sourceRow(source, live)).join('') + '<p class="status" id="lookup-status" role="status" hidden></p></div>';
   if (kind === 'slab') {
     $('#company').onchange = event => { grade.company = event.target.value; renderResult(); $('#company').focus(); };
     $('#score').onchange = event => { grade.score = event.target.value; renderResult(); $('#score').focus(); };
@@ -291,100 +232,8 @@ function renderResult() {
       await navigator.clipboard.writeText(button.dataset.lookup);
       button.textContent = 'Copied';
     } catch {
-      status('#note-status', 'Copy this search: ' + button.dataset.lookup);
+      status('#lookup-status', 'Copy this search: ' + button.dataset.lookup);
     }
-  };
-  for (const form of $$('[data-note]')) form.onsubmit = event => {
-    event.preventDefault();
-    const amount = form.querySelector('input').valueAsNumber;
-    const currency = form.querySelector('select').value;
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    const next = { ...notes, [key]: { ...notes[key], [form.dataset.note]: { amount, currency } } };
-    if (!write('notes', next)) return status('#note-status', 'This browser could not save the price.');
-    notes = next;
-    renderResult();
-    status('#note-status', 'Price saved.');
-  };
-  for (const form of $$('[data-sale]')) form.onsubmit = event => {
-    event.preventDefault();
-    const source = form.dataset.sale;
-    const { amount, date, currency, condition, printing } = form.elements;
-    const sale = {
-      amount: amount.valueAsNumber, date: date.value, currency: currency.value,
-      condition: condition?.value || gradeLabel, printing: printing?.value || ''
-    };
-    const next = {
-      ...sales,
-      [key]: { ...sales[key], [source]: [...(sales[key]?.[source] ?? []), sale] }
-    };
-    if (!write('sales', next)) return status('#note-status', 'This browser could not save the sale.');
-    sales = next;
-    renderResult();
-    $(`[data-sale="${source}"]`).previousElementSibling.focus();
-    status('#note-status', 'Sale saved.');
-  };
-  for (const button of $$('[data-remove-sale]')) button.onclick = () => {
-    const source = button.dataset.removeSale;
-    const index = Number(button.dataset.saleIndex);
-    const next = {
-      ...sales,
-      [key]: { ...sales[key], [source]: sales[key][source].filter((_, i) => i !== index) }
-    };
-    if (!write('sales', next)) return status('#note-status', 'This browser could not remove the sale.');
-    sales = next;
-    renderResult();
-    $(`[data-sale="${source}"]`).previousElementSibling.focus();
-    status('#note-status', 'Sale removed.');
-  };
-  for (const button of $$('[data-remove-note]')) button.onclick = () => {
-    const current = { ...notes[key] };
-    delete current[button.dataset.removeNote];
-    const next = { ...notes, [key]: current };
-    if (!write('notes', next)) return status('#note-status', 'This browser could not remove the price.');
-    notes = next;
-    renderResult();
-    status('#note-status', 'Price removed.');
-  };
-  $('#save').onclick = () => {
-    if (collection.some(item => item.key === key)) {
-      tabs('collection');
-      return;
-    }
-    const next = [{ key, card, lang, kind, grade: { ...grade } }, ...collection];
-    if (!write('collection', next)) return status('#save-status', 'This browser could not save the card.');
-    collection = next;
-    $('#save').textContent = 'Saved in collection';
-    status('#save-status', 'Card saved in this browser.');
-  };
-}
-
-function renderCollection() {
-  $('#collection-count').textContent = collection.length + (collection.length === 1 ? ' card' : ' cards');
-  const list = $('#saved');
-  list.innerHTML = collection.length ? collection.map(item => '<article class="saved-row"><div class="saved-art">' + image(item.card) + '</div>' +
-    '<div class="saved-card-info"><h3>' + escape(item.card.name) + '</h3><p class="meta">' + escape(identityText(item.card, item.lang)) + ' · ' +
-    escape(item.kind === 'slab' ? item.grade.company + ' ' + item.grade.score : 'Raw') + '</p></div>' +
-    '<div class="saved-actions"><button class="outline" data-open="' + escape(item.key) + '">Open</button>' +
-    '<button class="outline" data-remove="' + escape(item.key) + '">Remove</button></div></article>').join('')
-    : '<p class="meta">Saved cards will appear here.</p>';
-  for (const button of $$('[data-open]')) button.onclick = () => {
-    const item = collection.find(entry => entry.key === button.dataset.open);
-    setLang(item.lang);
-    grade = { ...item.grade };
-    card = item.card;
-    example = false;
-    clearSearch();
-    setKind(item.kind);
-    tabs('scan');
-    $('#result-title').scrollIntoView({ block: 'center' });
-    refreshCard(card, lang);
-  };
-  for (const button of $$('[data-remove]')) button.onclick = () => {
-    const next = collection.filter(item => item.key !== button.dataset.remove);
-    if (!write('collection', next)) return;
-    collection = next;
-    renderCollection();
-    renderResult();
   };
 }
 

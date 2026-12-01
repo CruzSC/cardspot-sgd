@@ -17,7 +17,6 @@
   <nav class="main-nav" aria-label="Main navigation">
     <button class="nav active" data-tab="how-it-works" aria-pressed="true"><i class="icon icon-guide" aria-hidden="true"></i>How it works</button>
     <button class="nav" data-tab="scan" aria-pressed="false"><i class="icon icon-scan" aria-hidden="true"></i>Scanner</button>
-    <button class="nav" data-tab="collection" aria-pressed="false"><i class="icon icon-stack" aria-hidden="true"></i>Collection</button>
   </nav>
   <span class="currency">SGD</span>
 </div></header>
@@ -25,7 +24,7 @@
 <section id="how-it-works" aria-labelledby="walkthrough-title">
   <header class="walkthrough-intro">
     <h1 id="walkthrough-title">See what your <em>card</em> is worth.</h1>
-    <p>Scan English and Japanese Pokémon cards, compare prices in SGD, and save your finds.</p>
+    <p>Scan English and Japanese Pokémon cards, compare prices in SGD, and check recent sales.</p>
     <button class="primary" type="button" data-launch="scan"><i class="icon icon-scan" aria-hidden="true"></i>Open scanner</button>
   </header>
   <div class="walkthrough-story">
@@ -48,20 +47,18 @@
               <div><strong>Charizard ex</strong><p>151 · 199/165 · English</p></div>
             </div>
             <div class="demo-quote main-quote"><span>Printing market price</span><strong>SGD 369</strong></div>
-            <div class="demo-quote"><span>Last saved · Lightly Played</span><strong>SGD 303</strong></div>
+            <div class="demo-quote"><span>Printing</span><strong>Holofoil</strong></div>
           </div>
-          <div class="walkthrough-scene scene-save">
-            <div class="demo-saved-card">
-              <img src="./charizard.webp" alt="" width="600" height="825">
-              <strong>Charizard ex</strong><span>151 · 199/165</span>
-            </div>
-            <span class="demo-detection">✓ Saved to collection</span>
+          <div class="walkthrough-scene scene-sold">
+            <div class="demo-quote main-quote"><span>eBay</span><strong>Sold listings ↗</strong></div>
+            <div class="demo-quote"><span>TCGplayer</span><strong>Sales by condition ↗</strong></div>
+            <div class="demo-quote"><span>PriceCharting</span><strong>Sales by grade ↗</strong></div>
           </div>
         </div>
         <div class="walkthrough-controls" role="group" aria-label="Walkthrough steps">
           <button type="button" data-story-jump="scan" aria-current="step">Scan</button>
           <button type="button" data-story-jump="prices">Prices</button>
-          <button type="button" data-story-jump="save">Save</button>
+          <button type="button" data-story-jump="sold">Sold listings</button>
         </div>
       </div>
     </div>
@@ -72,16 +69,16 @@
       </section>
       <section class="walkthrough-step" data-story-step="prices">
         <h2>Compare prices</h2>
-        <p>See the market price and seller listings in SGD. Open the pricing sources to check recent sales.</p>
+        <p>Compare available market prices in SGD for the selected printing.</p>
       </section>
-      <section class="walkthrough-step" data-story-step="save">
-        <h2>Save it to your collection</h2>
-        <p>Keep the exact printing and revisit your price notes and recorded sales later.</p>
+      <section class="walkthrough-step" data-story-step="sold">
+        <h2>See what sold</h2>
+        <p>Open the card’s sales history on TCGplayer or PriceCharting, or browse matching eBay sold listings.</p>
       </section>
     </div>
   </div>
   <div class="walkthrough-end">
-    <button class="outline" type="button" data-launch="collection">Open collection</button>
+    <button class="outline" type="button" data-launch="scan">Open scanner</button>
   </div>
 </section>
 <section id="scan" aria-labelledby="page-title" hidden>
@@ -158,10 +155,6 @@
       <div id="result"></div>
     </section>
   </div>
-</section>
-<section id="collection" aria-labelledby="collection-title" hidden>
-  <div class="intro"><h1 id="collection-title">Collection</h1><p>Cards and price notes saved in this browser.</p></div>
-  <div class="panel"><div class="section-head"><h2>Saved cards</h2><span class="chip" id="collection-count"></span></div><div id="saved"></div></div>
 </section>
 </main>
 <footer>CardSpot is an independent Pokémon card lookup tool.</footer>
