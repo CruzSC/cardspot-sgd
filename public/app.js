@@ -88,8 +88,6 @@ function setLang(value) {
 function setKind(value) {
   kind = value;
   for (const button of $$('[data-kind]')) button.setAttribute('aria-pressed', button.dataset.kind === kind);
-  $('#raw-scanners').hidden = kind === 'slab';
-  $('#slab-scanners').hidden = kind !== 'slab';
   renderResult();
 }
 for (const button of $$('[data-lang]')) button.onclick = () => setLang(button.dataset.lang);
@@ -247,23 +245,28 @@ async function refreshCard(selected, language) {
   } catch { /* The selected card remains visible with its original details. */ }
 }
 
+const numberKey = value => String(value ?? '').toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, '$1');
+
 async function catalogMatches(parsed, language, signal, limit) {
-  const params = new URLSearchParams({ 'pagination:itemsPerPage': String(limit) });
+  const params = new URLSearchParams();
+  if (limit) params.set('pagination:itemsPerPage', String(limit));
   if (parsed.name) params.set('name', parsed.name);
   if (parsed.number) {
-    const plain = parsed.number.replace(/^0+(?=\d)/, '');
-    const numbers = parsed.number.includes('|') ? parsed.number : [...new Set([parsed.number, plain, plain.padStart(3, '0'), '0' + plain])].join('|');
-    params.set('localId', 'eq:' + numbers);
+    const plain = numberKey(parsed.number);
+    const [prefix = '', digits = ''] = plain.match(/^([A-Z]*)(\d+)$/)?.slice(1) ?? [];
+    const values = parsed.number.includes('|') ? parsed.number.split('|') :
+      [...new Set(digits ? [parsed.number, plain, ...[2, 3, 4].map(width => prefix + digits.padStart(width, '0'))] : [plain])];
+    params.set('localId', values.length === 1 ? values[0] : 'eq:' + values.join('|'));
   }
   const matches = await json(catalog + '/' + language + '/cards?' + params, signal);
-  return Array.isArray(matches) ? matches.filter(match => match.image) : [];
+  return Array.isArray(matches) ? matches.filter(match => match.id && match.name) : [];
 }
 
 function showCandidates(matches, likely = false) {
   const candidates = matches.slice(0, 30);
   status('#search-status', likely ? 'Likely artwork match. Confirm its printing below.' :
     candidates.length === 1 ? '1 candidate. Confirm the printing below.' :
-      (matches.length > 30 ? 'First 30 candidates. Add the name to narrow the search.' : candidates.length + ' candidates. Check the artwork and set.'));
+      (matches.length > 30 ? 'Showing the first 30 matches. Use the full card name and printed number to narrow the results.' : candidates.length + ' candidates. Check the artwork and set.'));
   $('#candidates').replaceChildren();
   for (const [i, { match, language }] of candidates.entries()) {
     const button = document.createElement('button');
@@ -316,27 +319,61 @@ async function findCatalogCandidates(parsed, language, signal, words = []) {
     queries.push(...[...new Set(names)].map(name => catalogMatches({ name }, language, signal, 100)));
   }
   const lists = await Promise.allSettled(queries);
-  const results = lists.flatMap(list => list.status === 'fulfilled' ? list.value : []);
+  const results = lists.flatMap(list => list.status === 'fulfilled' ? list.value.filter(match => match.image) : []);
   if (!results.length && lists.some(list => list.status === 'rejected')) throw new Error('Catalog request failed');
-  if (!results.length && parsed.number && parsed.name) {
-    return catalogMatches({ ...parsed, name: '' }, language, signal, 100);
-  }
   return [...new Map(results.map(match => [match.id, match])).values()];
+}
+
+const nameKey = value => value.normalize('NFKC').toLowerCase()
+  .replace(/\p{Script=Latin}/gu, letter => letter.normalize('NFD').replace(/\p{M}/gu, ''))
+  .replace(/[^\p{L}\p{N}]/gu, '');
+
+function lookupQuery(raw) {
+  const clean = raw.normalize('NFKC').trim().replace(/^#\s*/, '');
+  const parsed = parseQuery(clean);
+  if (parsed.number) return parsed;
+  const combined = clean.match(/^(.+?)\s+#?([A-Z]{0,5}\d{1,4})$/i);
+  return combined ? { name: combined[1], number: combined[2], denominator: '' } : parsed;
+}
+
+async function findManualMatches({ name, number, denominator }, language, signal) {
+  const title = nameKey(name);
+  const anchor = (name.match(/[\p{L}\p{N}]+/gu) ?? []).sort((a, b) => b.length - a.length)[0];
+  if (!number && !anchor) return [];
+  const [cards, sets] = await Promise.all([
+    catalogMatches(number ? { number } : { name: anchor }, language, signal),
+    number ? json(catalog + '/' + language + '/sets', signal).catch(error => {
+      if (denominator) throw error;
+      return [];
+    }) : []
+  ]);
+  const bySet = new Map(sets.map(set => [set.id, set]));
+  return cards.flatMap(match => {
+    if ((number && numberKey(match.localId) !== numberKey(number)) ||
+        (title && !nameKey(match.name).includes(title))) return [];
+    const set = match.set || bySet.get(match.id.slice(0, -(String(match.localId).length + 1)));
+    const printing = set ? { ...match, set } : match;
+    const printedTotal = collectorNumber(printing).split('/')[1];
+    const gallery = /^(TG|GG)\d+$/i.exec(match.localId)?.[1];
+    if (denominator && numberKey(printedTotal) !== numberKey(denominator) &&
+        !(gallery && printedTotal && numberKey(gallery + printedTotal) === numberKey(denominator))) return [];
+    return [printing];
+  }).sort((a, b) => Number(nameKey(b.name) === title) - Number(nameKey(a.name) === title));
 }
 
 async function search(raw) {
   clearSearch();
-  const parsed = parseQuery(raw);
+  const parsed = lookupQuery(raw);
   if (!parsed.number && !parsed.name) return;
   const control = new AbortController();
   searchControl = control;
   const language = lang;
   status('#search-status', 'Searching the card catalog…');
   try {
-    const matches = await withRequestTimeout(11000, signal => findCatalogCandidates(parsed, language, signal), control.signal);
+    const matches = await withRequestTimeout(11000, signal => findManualMatches(parsed, language, signal), control.signal);
     if (control.signal.aborted) return;
     if (!matches.length) {
-      status('#search-status', 'No matches. Try the collector number alone or a shorter name.');
+      status('#search-status', 'No matches. Check the spelling and the full number printed on the card.');
       return;
     }
     showCandidates(matches.map(match => ({ match, language })));
