@@ -3,7 +3,7 @@ import { detectSlab, readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
-import { graders, scores, gradeTiers, parseCertQuery, gradedQuery, slabCardLabel, scanSlabCode, verificationUrl, certificateSalesUrl } from './slab.js';
+import { graders, scores, gradeTiers, parseCertQuery, gradedQuery, slabCardLabel, scanSlabCode, verificationUrl, certificateSalesUrl, canUseCertificate } from './slab.js';
 import { currencies, defaultCurrency, validCurrency, validRate } from './currency.js';
 
 const $ = selector => document.querySelector(selector);
@@ -274,7 +274,7 @@ function renderResult() {
   const checking = live.loading || live.loadingLocal;
   refresh.setAttribute('aria-disabled', String(Boolean(checking)));
   refresh.textContent = checking ? 'Checking prices…' : 'Refresh prices';
-  const salesByCert = kind === 'slab' && slabCert?.source !== 'Label OCR' ? certificateSalesUrl(slabCert) : '';
+  const salesByCert = kind === 'slab' && canUseCertificate(slabCert) ? certificateSalesUrl(slabCert) : '';
   const sources = marketSources(card, lang, kind, compGrade()).map(source =>
     source.id === 'ladder' && salesByCert ? { ...source, url: salesByCert, linkText: 'Find sales for this certificate' } : source);
   const gradePickers = kind === 'slab' ? '<div class="grade-row"><label for="company">Grader</label><select id="company">' +
@@ -334,12 +334,13 @@ function showSlabReadout() {
   if (panel.hidden) return;
   $('#slab-cert-number').textContent = (slabCert.company ? slabCert.company + ' ' : '') + 'cert ' + slabCert.number;
   const record = slabCert.record;
+  const confirmed = canUseCertificate(slabCert);
   $('#slab-cert-source').textContent = record ? [record.name, record.localId ? '#' + record.localId.replace(/^#\s*/, '') : '',
     record.brand, record.grade].filter(Boolean).join(' · ') :
     slabCert.source === 'manual lookup' ? 'Open the certificate record to verify the label.' :
-      slabCert.source === 'Label OCR' ? 'Check these digits against the label before opening the certificate.' : 'Read from the barcode. Check the label.';
+      slabCert.source === 'Label OCR' ? (confirmed ? 'Read from the slab label.' :
+        'Check the scanned number if you want to open the certificate or look up sales by certificate.') : 'Read from the barcode.';
   const link = $('#verify-slab');
-  const confirmed = slabCert.source !== 'Label OCR';
   const url = confirmed ? verificationUrl(slabCert) : '';
   link.hidden = !url;
   if (url) {
@@ -350,8 +351,13 @@ function showSlabReadout() {
   const salesUrl = confirmed ? certificateSalesUrl(slabCert) : '';
   sales.hidden = !salesUrl;
   if (salesUrl) sales.href = salesUrl;
+  $('#use-scanned-cert').hidden = confirmed || !slabCert.company;
   $('#review-cert').hidden = slabCert.source === 'manual lookup';
 }
+$('#use-scanned-cert').onclick = () => {
+  if (!slabCert?.company) return;
+  searchSlabCertificate(slabCert, Boolean(card), 'Label OCR');
+};
 $('#review-cert').onclick = () => {
   if (!slabCert) return;
   reviewedCert = slabCert;
@@ -371,9 +377,11 @@ function resetSlab() {
 
 function applySlabIdentity(identity) {
   if (!identity) return;
-  if (identity.cert && (!slabCert || (!slabCert.verified &&
-    (identity.cert.number === slabCert.number || slabCert.source === 'Label OCR')))) {
-    slabCert = { ...slabCert, ...identity.cert };
+  const cert = identity.cert;
+  if (cert && (!slabCert || (!slabCert.verified &&
+    (cert.number === slabCert.number || !canUseCertificate(slabCert))))) {
+    const confirmed = cert.confirmed || (cert.number === slabCert?.number && slabCert.confirmed);
+    slabCert = { ...cert, confirmed };
   }
   if (slabCert?.verified) return;
   const company = identity.company || grade.company;
@@ -385,7 +393,7 @@ function applySlabIdentity(identity) {
 
 async function matchSlabCertificate(control, revision) {
   const cert = slabCert;
-  if (cert?.company !== 'PSA' || cert.source === 'Label OCR') return false;
+  if (cert?.company !== 'PSA' || !canUseCertificate(cert)) return false;
   const record = await withRequestTimeout(6500, signal =>
     json('./api/slab-cert?' + new URLSearchParams({ number: cert.number }), signal), control.signal).catch(() => null);
   if (control.signal.aborted || revision !== photoRevision || record?.status !== 'verified') return false;
@@ -410,7 +418,7 @@ async function matchSlabCertificate(control, revision) {
   return true;
 }
 
-async function searchSlabCertificate(cert, preserveMatch = false) {
+async function searchSlabCertificate(cert, preserveMatch = false, source = 'manual lookup') {
   photoRevision++;
   clearSearch();
   kind = 'slab';
@@ -425,7 +433,7 @@ async function searchSlabCertificate(cert, preserveMatch = false) {
   const control = new AbortController();
   searchControl = control;
   const revision = photoRevision;
-  applySlabIdentity({ company: cert.company, cert: { ...cert, source: 'manual lookup' } });
+  applySlabIdentity({ company: cert.company, cert: { ...cert, source, confirmed: true } });
   if (card) renderResult();
   if (cert.company === 'PSA') {
     status('#scan-status', 'Checking the PSA certificate…');
@@ -655,7 +663,8 @@ async function matchSlabLabel(label, control, revision, name = '') {
   if (control.signal.aborted || revision !== photoRevision || matches.length !== 1) return false;
   showCandidates(matches, false, true);
   status('#scan-status', slabCert?.verified ? 'PSA certificate matched to a card. Check the printing in the result.' :
-    (matches[0].language === 'ja' ? 'Japanese' : 'English') + ' slab matched from its label. Confirm the card and grade.');
+    (matches[0].language === 'ja' ? 'Japanese' : 'English') + ' slab matched from its label.' +
+    (grade.company && grade.score ? '' : ' Check the grader and grade.'));
   return true;
 }
 
@@ -877,7 +886,7 @@ async function scanPhoto() {
       $('#capture-label').textContent = slab ? ['Graded slab', slabGradeLabel()].filter(Boolean).join(' · ') : 'Raw card';
     };
     const matchCertificate = async () => {
-      if (slabCert?.company !== 'PSA' || slabCert.number === triedCert) return false;
+      if (slabCert?.company !== 'PSA' || !canUseCertificate(slabCert) || slabCert.number === triedCert) return false;
       triedCert = slabCert.number;
       const matched = await matchSlabCertificate(control, revision);
       if (!control.signal.aborted) showType();

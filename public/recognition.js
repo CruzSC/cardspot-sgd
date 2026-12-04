@@ -1,5 +1,5 @@
 import { artUrl, parseQuery, withRequestTimeout } from './data.js';
-import { readSlabIdentity, slabCardLabel, slabLabelEvidence } from './slab.js';
+import { agreedCertificate, readSlabIdentity, slabCardLabel, slabLabelEvidence } from './slab.js';
 
 function cropped(canvas, [left, top, width, height], threshold) {
   const crop = document.createElement('canvas');
@@ -52,6 +52,36 @@ function titleWords(text, language) {
     .sort((a, b) => b.length - a.length).slice(0, 3);
 }
 
+async function readCertificateDigits(worker, label, blocks) {
+  const lines = blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines)) ?? [];
+  const marked = lines.find(entry => /^\s*CERT(?:IFICATION)?\b/i.test(entry.text) &&
+    entry.words.slice(1).some(word => /\d/.test(word.text)));
+  const standalone = lines.filter(entry => /^\d{6,12}$/.test(entry.text.replace(/\s/g, '')));
+  const line = marked ?? (standalone.length === 1 ? standalone[0] : null);
+  if (!line) return '';
+  const digits = line.words.slice(marked ? 1 : 0).filter(word => /\d/.test(word.text));
+  if (!digits.length) return '';
+  const { y0, y1 } = line.bbox;
+  const padding = (y1 - y0) * .3;
+  const left = Math.max(marked ? line.words[0].bbox.x1 : 0, digits[0].bbox.x0 - padding);
+  const right = Math.min(label.width, digits.at(-1).bbox.x1 + padding);
+  const top = Math.max(0, y0 - padding);
+  const bottom = Math.min(label.height, y1 + padding);
+  const region = [left / label.width, top / label.height, (right - left) / label.width, (bottom - top) / label.height];
+  if (region[2] < .1 || region[3] < .01) return '';
+  const reads = [];
+  try {
+    for (const [mode, threshold] of [['7', 0], ['13', 155]]) {
+      await worker.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: mode });
+      const { data } = await worker.recognize(cropped(label, region, threshold));
+      reads.push(data.text);
+    }
+  } finally {
+    await worker.setParameters({ tessedit_char_whitelist: '', tessedit_pageseg_mode: '6' });
+  }
+  return agreedCertificate(reads);
+}
+
 export async function readCard(worker, canvas, slab, code = null, original = canvas) {
   await worker.setParameters({ tessedit_pageseg_mode: '11' });
   const { data } = await worker.recognize(canvas);
@@ -60,9 +90,19 @@ export async function readCard(worker, canvas, slab, code = null, original = can
   let labelText = '';
   if (slab) {
     await worker.setParameters({ tessedit_pageseg_mode: '6' });
-    const { data: label } = await worker.recognize(cropped(canvas, [.06, .02, .88, .25], 0));
+    const labelCanvas = cropped(canvas, [.06, .02, .88, .28], 0);
+    const { data: label } = await worker.recognize(labelCanvas, {}, { blocks: !code });
     labelText = label.text.normalize('NFKC') + '\n' + text.split('\n').filter(line => line.trim()).slice(0, 12).join('\n');
     slabIdentity = readSlabIdentity(labelText, code);
+    if (!code && slabIdentity.company) {
+      let number = await readCertificateDigits(worker, labelCanvas, label.blocks);
+      if (!number && original !== canvas) {
+        const originalLabel = cropped(original, [.03, .01, .94, .36], 0);
+        const { data: second } = await worker.recognize(originalLabel, {}, { blocks: true });
+        number = await readCertificateDigits(worker, originalLabel, second.blocks);
+      }
+      if (number) slabIdentity.cert = { number, company: slabIdentity.company, source: 'Label OCR', confirmed: true };
+    }
     if (slabIdentity.company && !slabIdentity.score) {
       const areas = [[canvas, [.59, .02, .34, .26]], [original, [.54, .04, .44, .28]]];
       for (const [image, area] of areas) {

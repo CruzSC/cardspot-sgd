@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { certificateSalesUrl, gradedQuery, parseCertQuery, parseSlabCode, slabCardLabel, verificationUrl } from '../public/slab.js';
+import { agreedCertificate, canUseCertificate, certificateSalesUrl, gradedQuery, parseCertQuery, parseSlabCode, slabCardLabel, verificationUrl } from '../public/slab.js';
 
 test('separates a card number, grader, and grade from a certificate lookup', () => {
   assert.equal(parseCertQuery('94042570'), null);
@@ -28,4 +28,15 @@ test('sends verified provider URLs and certificate-scoped sales links', () => {
   const sales = new URL(certificateSalesUrl(cert));
   assert.equal(sales.searchParams.get('cert'), '6148278017');
   assert.equal(sales.searchParams.get('grader'), 'cgc');
+});
+
+test('accepts two matching digit reads and keeps a single OCR guess provisional', () => {
+  assert.equal(agreedCertificate(['6148278017\n', '614827 8017']), '6148278017');
+  assert.equal(agreedCertificate(['6148278017', '6148273017']), '');
+  assert.equal(agreedCertificate(['6148278017']), '');
+  assert.equal(agreedCertificate(['6148278017\n0', '6148278017\n0']), '');
+  const provisional = { source: 'Label OCR', number: '6148278017' };
+  assert.equal(canUseCertificate(provisional), false);
+  assert.equal(canUseCertificate({ ...provisional, confirmed: true }), true);
+  assert.equal(canUseCertificate({ ...provisional, source: 'Barcode' }), true);
 });

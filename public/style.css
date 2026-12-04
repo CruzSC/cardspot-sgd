@@ -134,7 +134,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
 #certificate-lookup summary { cursor: pointer; color: var(--purple); font-weight: 700; }
 #certificate-form { margin: 10px 0 0; padding-top: 0; }
 #slab-readout a { display: block; width: fit-content; margin-top: 5px; }
-#review-cert { margin-top: 8px; }
+#slab-readout button { margin-top: 8px; }
 #result-title, #matches { scroll-margin-top: 110px; }
 .source, .candidate { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .source h4 { margin: 0; font-size: .94rem; }

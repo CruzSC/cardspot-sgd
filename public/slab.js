@@ -108,6 +108,15 @@ export function readSlabIdentity(text, code) {
     cert: number ? { number, company, source: code ? 'Barcode' : 'Label OCR' } : null };
 }
 
+export function agreedCertificate(reads) {
+  const clean = reads.map(value => value.trim().replace(/[ \t]/g, ''));
+  return clean.length >= 2 && certPattern.test(clean[0]) && clean.every(value => value === clean[0]) ? clean[0] : '';
+}
+
+export function canUseCertificate(cert) {
+  return Boolean(cert?.number && (cert.source !== 'Label OCR' || cert.confirmed));
+}
+
 export function slabLabelEvidence(text, code, identity = readSlabIdentity(text, code)) {
   if (code?.company) return true;
   const gradeLabel = /\b(?:GEM\s*(?:MT|MINT)|PRISTINE|BLACK\s+LABEL|NM[- ]?MT|EX[- ]?MT)\b/i.test(text);

@@ -19,7 +19,7 @@ Keep credentials in server-side deployment settings or an ignored local environm
 
 Scan the front so the grader, grade, set, and card number are visible. When the label identifies one catalog printing, CardSpot can match it even if the artwork is obscured. You can also search for a card and grade together, such as Umbreon VMAX 215/203 PSA 10.
 
-Use **Look up a slab certificate** to choose a grader and enter its certificate number. CardSpot can open the grader's public verification page where supported and link to a certificate search on Card Ladder. Check OCR-read certificate digits against the label before opening those links.
+The photo scan also reads the barcode or printed certificate number when visible. CardSpot can open the grader's public verification page where supported and link to a certificate search on Card Ladder. If the number needs a check, confirm the scanned digits or edit them. Manual certificate entry is available when the number cannot be read or when you only have the certificate number.
 
 ## Demo
 
