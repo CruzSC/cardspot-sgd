@@ -4,10 +4,11 @@ import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
 import { graders, scores, gradeTiers, parseSlabCode, scanSlabCode, verificationUrl } from './slab.js';
+import { currencies, defaultCurrency, validCurrency, validRate } from './currency.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const format = (amount, currency = 'SGD') => new Intl.NumberFormat('en-SG', {
+const format = (amount, currency) => new Intl.NumberFormat(undefined, {
   style: 'currency', currency, currencyDisplay: currency === 'JPY' ? 'narrowSymbol' : 'code'
 }).format(amount);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -27,8 +28,19 @@ let slabCert = null;
 let compScope = 'all';
 let card = sample;
 let example = true;
-const rates = {};
-const pending = {};
+const rates = new Map();
+const currencySelect = $('#currency');
+let displayCurrency = defaultCurrency(navigator.languages ?? [navigator.language]);
+try {
+  const saved = localStorage.getItem('cardspot.currency');
+  if (currencies.includes(saved)) displayCurrency = saved;
+} catch { /* Currency remains usable when storage is blocked. */ }
+currencySelect.innerHTML = options(currencies, displayCurrency);
+currencySelect.onchange = () => {
+  displayCurrency = currencySelect.value;
+  try { localStorage.setItem('cardspot.currency', displayCurrency); } catch { /* Keep the choice for this visit. */ }
+  refreshValues();
+};
 let searchControl;
 let selectedPhoto;
 let photoRevision = 0;
@@ -127,29 +139,32 @@ function image(card, alt = '', css = '') {
 }
 
 function rateFor(currency) {
-  if (currency === 'SGD') return { rate: 1 };
-  if (rates[currency]?.rate && Date.now() - rates[currency].checked < 86400000) return rates[currency];
-  if (!pending[currency]) {
-    pending[currency] = json('https://api.frankfurter.dev/v2/rate/' + currency + '/SGD').then(rate => {
-      if (!Number.isFinite(rate.rate) || rate.rate <= 0) throw new Error('Invalid exchange rate');
-      rates[currency] = { ...rate, checked: Date.now() };
-    }).catch(() => {}).finally(() => {
-      pending[currency] = null;
-      refreshValues();
-    });
-  }
-  return rates[currency];
+  const target = displayCurrency;
+  if (currency === target) return null;
+  const key = currency + '/' + target;
+  const previous = rates.get(key);
+  if (previous?.loading || previous?.expires > Date.now()) return previous;
+  const entry = { loading: true };
+  rates.set(key, entry);
+  json('https://api.frankfurter.dev/v2/rate/' + key).then(data => {
+    if (!validRate(data, currency, target)) throw new Error('Invalid exchange rate');
+    Object.assign(entry, data, { expires: Date.now() + 86_400_000 });
+  }).catch(() => {
+    entry.expires = Date.now() + 60_000;
+  }).finally(() => {
+    entry.loading = false;
+    if (displayCurrency === target) refreshValues();
+  });
+  return entry;
 }
 function priceMarkup(price) {
-  const quote = rates[price.currency];
-  const sgd = price.currency === 'SGD' ? price.amount : quote?.rate ? price.amount * quote.rate : null;
-  if (price.currency === 'JPY') {
-    return '<b>' + escape(format(price.amount, 'JPY')) + '</b>' +
-      (sgd === null ? '' : '<div class="meta">' + escape(format(sgd)) + ' · FX ' + escape(quote.date) + '</div>');
-  }
-  return '<b>' + (sgd !== null ? escape(format(sgd)) : pending[price.currency] ? 'Converting to SGD…' : 'SGD rate unavailable') + '</b>' +
-    (price.currency === 'SGD' ? '' : '<div class="meta">' + escape(format(price.amount, price.currency)) +
-     (quote?.date ? ' · FX ' + escape(quote.date) : '') + '</div>');
+  const quote = rateFor(price.currency);
+  const converted = price.amount * quote?.rate;
+  const reference = Number.isFinite(converted)
+    ? '≈ ' + format(converted, displayCurrency) + ' · FX ' + quote.date
+    : quote && !quote.loading ? displayCurrency + ' conversion unavailable' : '';
+  return '<b>' + escape(format(price.amount, price.currency)) + '</b>' +
+    (reference ? '<div class="meta">' + escape(reference) + '</div>' : '');
 }
 function refreshValues() {
   for (const element of $$('[data-amount]')) {
@@ -157,7 +172,6 @@ function refreshValues() {
   }
 }
 function priceNode(price) {
-  rateFor(price.currency);
   return '<div data-amount="' + price.amount + '" data-currency="' + escape(price.currency) + '">' + priceMarkup(price) + '</div>';
 }
 function compGrade() {
@@ -178,35 +192,45 @@ function currentQuotes() {
   const key = itemKey();
   const expired = entry => !entry || (!entry.loading && entry.expires <= Date.now());
   if (expired(marketQuotes.get(key))) {
-    const query = new URLSearchParams({ id: card.id, lang, transactions: '1' });
+    const query = new URLSearchParams({ id: card.id, lang });
     if (kind === 'slab') query.set('grade', compGrade());
-    marketQuotes.set(key, { loading: true });
+    const entry = { loading: true };
+    marketQuotes.set(key, entry);
     json('./api/market-prices?' + query).catch(() => ({ ebay: unavailableMarket })).then(result => {
-      marketQuotes.set(key, { ...result, expires: Date.now() + quoteLifetime });
-    }).finally(() => { if (card && itemKey() === key) renderResult(); });
+      Object.assign(entry, result, { loading: false, expires: Date.now() + quoteLifetime });
+      if (card && itemKey() === key && marketQuotes.get(key) === entry) renderResult();
+    });
   }
   const market = marketQuotes.get(key);
   if (lang !== 'ja' || kind !== 'raw' || !card.set?.id || !collectorNumber(card).includes('/')) return market;
   if (expired(quotes.get(key))) {
     const query = new URLSearchParams({ name: card.name, set: card.set.id, number: collectorNumber(card) });
-    quotes.set(key, { loading: true });
+    const entry = { loading: true };
+    quotes.set(key, entry);
     json('./api/japanese-prices?' + query).catch(() => ({ yyt: unavailableMarket })).then(result => {
-      quotes.set(key, { ...result, expires: Date.now() + quoteLifetime });
-    }).finally(() => { if (card && itemKey() === key) renderResult(); });
+      Object.assign(entry, result, { loading: false, expires: Date.now() + quoteLifetime });
+      if (card && itemKey() === key && quotes.get(key) === entry) renderResult();
+    });
   }
   const local = quotes.get(key);
   return { ...market, yyt: local.yyt, loadingLocal: local.loading };
 }
+$('#refresh-prices').onclick = () => {
+  if (!card || $('#refresh-prices').getAttribute('aria-disabled') === 'true') return;
+  marketQuotes.delete(itemKey());
+  quotes.delete(itemKey());
+  renderResult();
+};
 
 function marketGroup(heading, quote, checking, sold) {
-  const items = quote?.items ?? [];
+  const items = Array.isArray(quote?.items) ? quote.items.filter(item => validCurrency(item?.currency) &&
+    Number.isFinite(item.amount) && item.amount > 0 && (!sold || Number.isFinite(Date.parse(item.date)))) : [];
   const message = checking ? 'Checking…' : quote?.status === 'no-match' ? 'No matching records found' :
     quote?.status === 'unavailable' ? 'Source temporarily unavailable' : 'Available on the source website';
   return '<section class="market-group"><h4>' + heading + '</h4>' +
     (items.length ? '<ul class="market-listings">' + items.map((item, index) => {
-      const date = item.date ? ' · ' + new Intl.DateTimeFormat('en-SG', {
-        dateStyle: 'medium', timeZone: item.currency === 'JPY' ? 'Asia/Tokyo' : 'Asia/Singapore'
-      }).format(new Date(item.date)) : '';
+      const date = sold ? ' · ' + new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+        .format(new Date(item.date)) : '';
       return '<li><div><strong>' + (sold ? (index ? 'Earlier sale' : 'Last sold') : 'Asking price') + '</strong>' +
         '<div class="meta">' + escape(item.label + date) + '</div>' +
         (item.title || !sold ? '<a target="_blank" rel="noopener noreferrer" href="' + escape(item.url) + '">' +
@@ -220,7 +244,8 @@ function sourceRow(source, live) {
   const hasSales = ['ebay', 'tcg', 'snkr'].includes(source.id);
   const checking = source.id === 'ebay' ? live?.loading : source.id === 'yyt' && live?.loadingLocal;
   const activeUrl = quote?.activeUrl || source.activeUrl;
-  return '<div class="source"><div><strong>' + escape(source.name) + '</strong><div class="meta">' + escape(source.note) +
+  return '<section class="market-source" aria-label="' + escape(source.name) + '"><div class="source"><div><h4>' +
+    escape(source.name) + '</h4><div class="meta">' + escape(source.note) +
     '</div><a target="_blank" rel="noopener noreferrer" href="' + escape(quote?.url || source.url) + '">' +
     escape(source.linkText || 'Open ' + source.name) + '</a>' +
     (activeUrl ? '<br><a target="_blank" rel="noopener noreferrer" href="' + escape(activeUrl) + '">Browse active listings</a>' : '') +
@@ -228,12 +253,15 @@ function sourceRow(source, live) {
     '</div></div>' +
     (hasSales ? marketGroup('Completed sales', quote?.sold, checking, true) : '') +
     (hasSales || source.id === 'yyt' ? marketGroup(source.id === 'yyt' ? 'In-stock shop price' : 'Active listings',
-      quote?.active, checking, false) : '');
+      quote?.active, checking, false) : '') + '</section>';
 }
 
 function renderResult() {
   const view = $('#result');
+  const refresh = $('#refresh-prices');
+  const focused = view.contains(document.activeElement) ? document.activeElement.id : '';
   $('#result-label').textContent = example ? 'Example card' : card ? 'Selected card' : 'No card selected';
+  refresh.hidden = !card;
   if (!card) {
     view.innerHTML = '<p class="meta">Scan a photo or search the catalog to compare prices.</p>';
     return;
@@ -242,6 +270,9 @@ function renderResult() {
     ? (grade.score ? slabGradeLabel() : grade.company + ' · Grade unconfirmed')
     : 'Grader and grade unconfirmed';
   const live = currentQuotes();
+  const checking = live.loading || live.loadingLocal;
+  refresh.setAttribute('aria-disabled', String(Boolean(checking)));
+  refresh.textContent = checking ? 'Checking prices…' : 'Refresh prices';
   const sources = marketSources(card, lang, kind, compGrade());
   const gradePickers = kind === 'slab' ? '<div class="grade-row"><label for="company">Grader</label><select id="company">' +
     '<option value="">Choose grader</option>' + options(graders, grade.company) + '</select><label for="score">Grade</label><select id="score">' +
@@ -257,6 +288,7 @@ function renderResult() {
     escape(identityText(card, lang)) + '</p><p class="meta">' + escape(kind === 'slab' ? 'Graded slab · ' + gradeLabel : 'Raw card') + '</p></div></div>' +
     '<div class="result-body"><h3>' + (kind === 'slab' ? 'Graded prices and recent sales' : 'Prices and recent sales') + '</h3>' + gradePickers +
     sources.map(source => sourceRow(source, live)).join('') + '<p class="status" id="lookup-status" role="status" hidden></p></div>';
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   if (kind === 'slab') {
     for (const [id, field] of [['company', 'company'], ['score', 'score']]) {
       $('#' + id).onchange = event => {
@@ -488,6 +520,7 @@ function lookupQuery(raw) {
 }
 
 const setWords = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
+const setCache = new Map();
 
 function splitSet(name, sets) {
   const text = setWords(name);
@@ -515,7 +548,9 @@ async function japaneseName(name, signal) {
 }
 
 async function findManualMatches({ name, number, denominator, setId }, language, signal) {
-  const sets = await json(catalog + '/' + language + '/sets', signal);
+  const cached = setCache.get(language);
+  const sets = cached?.expires > Date.now() ? cached.sets : await json(catalog + '/' + language + '/sets', signal);
+  if (sets !== cached?.sets) setCache.set(language, { sets, expires: Date.now() + 300_000 });
   const bySet = new Map(sets.map(set => [set.id.toLowerCase(), set]));
   const namedSet = setId ? { set: bySet.get(setId.toLowerCase()), name } : splitSet(name, sets);
   if (setId && !namedSet.set) return [];
@@ -550,10 +585,19 @@ async function search(raw) {
   try {
     const candidates = await withRequestTimeout(11000, async signal => {
       const alternate = parsed.preferred === 'ja' ? 'en' : 'ja';
-      for (const language of parsed.explicitLanguage ? [parsed.preferred] : [parsed.preferred, alternate]) {
-        const matches = await findManualMatches(parsed, language, signal);
-        if (matches.length) return matches.map(match => ({ match, language }));
+      const languages = parsed.explicitLanguage ? [parsed.preferred] : [parsed.preferred, alternate];
+      let failed = false;
+      for (const language of languages) {
+        try {
+          const matches = await withRequestTimeout(languages.length === 1 ? 10500 : 5000,
+            timed => findManualMatches(parsed, language, timed), signal);
+          if (matches.length) return matches.map(match => ({ match, language }));
+        } catch (error) {
+          if (signal.aborted) throw error;
+          failed = true;
+        }
       }
+      if (failed) throw new Error('Catalog search incomplete');
       return [];
     }, control.signal);
     if (control.signal.aborted) return;
@@ -673,6 +717,10 @@ async function openPhoto(file) {
   $('#viewfinder').hidden = false;
   $('#capture-label').textContent = 'Frame one card or slab';
   $('#capture-hint').textContent = 'Auto checks the card type and language.';
+  if (file.size > 32 * 1024 * 1024) {
+    status('#scan-status', 'Use a photo under 32 MB, or take a new photo.');
+    return;
+  }
   status('#scan-status', 'Opening your photo…');
   let source;
   try {
@@ -928,6 +976,9 @@ $('#close-camera').onclick = dismissCamera;
 cameraDialog.onclose = () => {
   if (!cameraDialog.open) stopCamera();
 };
+window.addEventListener('pagehide', () => {
+  if (cameraDialog.open) dismissCamera();
+});
 $('#native-camera').onclick = () => {
   dismissCamera();
   $('#camera').click();

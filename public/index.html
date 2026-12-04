@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en-SG">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#121018">
-<meta name="description" content="Scan Pokémon cards and compare market prices in Singapore dollars.">
+<meta name="description" content="Identify English and Japanese Pokémon cards from a photo and compare completed sales and active listings.">
 <title>CardSpot · Pokémon price scanner</title>
 <link rel="stylesheet" href="./style.css">
 <link rel="stylesheet" href="./walkthrough.css">
@@ -18,13 +18,15 @@
     <button class="nav active" data-tab="how-it-works" aria-pressed="true"><i class="icon icon-guide" aria-hidden="true"></i>How it works</button>
     <button class="nav" data-tab="scan" aria-pressed="false"><i class="icon icon-scan" aria-hidden="true"></i>Scanner</button>
   </nav>
-  <span class="currency">SGD</span>
+  <select id="currency" class="currency" aria-label="Display currency">
+    <option>USD</option>
+  </select>
 </div></header>
 <main>
 <section id="how-it-works" aria-labelledby="walkthrough-title">
   <header class="walkthrough-intro">
     <h1 id="walkthrough-title">See what your <em>card</em> is worth.</h1>
-    <p>Scan English and Japanese Pokémon cards, compare prices in SGD, and check recent sales.</p>
+    <p>Identify English and Japanese Pokémon cards from a photo. Check sold prices and active listings for the exact printing.</p>
     <button class="primary" type="button" data-launch="scan"><i class="icon icon-scan" aria-hidden="true"></i>Open scanner</button>
   </header>
   <div class="walkthrough-story">
@@ -46,7 +48,7 @@
               <img src="./umbreon-vmax.webp" alt="" width="600" height="825">
               <div><strong>Umbreon VMAX</strong><p>Evolving Skies · 215/203 · English</p></div>
             </div>
-            <div class="demo-quote main-quote"><span>Printing market price</span><strong>View in SGD</strong></div>
+            <div class="demo-quote main-quote"><span>Price comparison</span><strong>Choose your currency</strong></div>
             <div class="demo-quote"><span>Printing</span><strong>Holofoil</strong></div>
           </div>
           <div class="walkthrough-scene scene-sold">
@@ -69,7 +71,7 @@
       </section>
       <section class="walkthrough-step" data-story-step="prices">
         <h2>Compare prices</h2>
-        <p>Compare available market prices in SGD for the selected printing.</p>
+        <p>Check asking prices and completed sales. Choose a display currency to see conversions alongside the original prices.</p>
       </section>
       <section class="walkthrough-step" data-story-step="sold">
         <h2>See what sold</h2>
@@ -82,7 +84,7 @@
   </div>
 </section>
 <section id="scan" aria-labelledby="page-title" hidden>
-  <div class="intro"><h1 id="page-title">Scan a card</h1><p>Compare Pokémon card prices in SGD.</p></div>
+  <div class="intro"><h1 id="page-title">Scan a card</h1><p>Identify a raw card or slab and compare prices for its exact printing.</p></div>
   <div class="workspace">
     <div class="left">
       <section class="panel scan-panel" aria-labelledby="scan-title">
@@ -128,6 +130,7 @@
           <div class="actions"><button class="outline" id="rotate-photo" type="button">Rotate 90°</button><button class="outline" id="close-adjust" type="button">Cancel</button></div>
           <button class="primary photo-alternative" id="scan-crop" type="button">Scan adjusted photo</button>
         </dialog>
+        <p class="meta photo-privacy">Photo recognition runs on your device.</p>
         <p id="scan-status" class="status" role="status" hidden></p>
         <div id="slab-readout" class="slab-readout" hidden>
           <strong id="slab-cert-number"></strong>
@@ -140,7 +143,7 @@
             <label for="query" id="query-label">Search by card or PSA cert</label>
             <div class="segmented" role="group" aria-label="Search language"><button type="button" data-lang="en" aria-pressed="true">English</button><button type="button" data-lang="ja" aria-pressed="false">Japanese</button></div>
           </div>
-          <div class="search-row"><input id="query" type="search" placeholder="e.g. Umbreon VMAX 215/203" required><button class="outline" type="submit">Search</button></div>
+          <div class="search-row"><input id="query" type="search" maxlength="180" placeholder="e.g. Umbreon VMAX 215/203" required><button class="outline" type="submit">Search</button></div>
         </form>
         <p id="search-status" class="status" role="status" hidden></p>
       </section>
@@ -149,8 +152,9 @@
       </section>
     </div>
     <section class="panel results" aria-labelledby="result-title">
-      <div class="section-head"><h2 id="result-title">Card result</h2><span id="result-label" class="chip">Example card</span></div>
+      <div class="section-head"><h2 id="result-title" tabindex="-1">Card result</h2><span id="result-label" class="chip">Example card</span></div>
       <button class="outline result-alternatives" id="other-matches" type="button" aria-controls="matches" aria-expanded="false" hidden>Other matches</button>
+      <button class="outline result-alternatives" id="refresh-prices" type="button" hidden>Refresh prices</button>
       <div id="result"></div>
     </section>
   </div>

@@ -2,7 +2,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/prepare-scanner.mjs"
+    "build": "node scripts/prepare-scanner.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",

@@ -4,7 +4,6 @@ export const sample = {
   set: { id: 'swsh7', name: 'Evolving Skies', cardCount: { official: 203 } },
   variants_detailed: [{ thirdParty: { tcgplayer: 246723 } }]
 };
-export const rawConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 
 export function tcgProductId(card) {
   return Object.values(card.pricing?.tcgplayer ?? {}).find(value => value?.productId)?.productId ??
@@ -107,25 +106,4 @@ export function marketSources(card, lang, kind, grade) {
       url: product ? 'https://www.tcgplayer.com/product/' + product : 'https://www.tcgplayer.com/search/pokemon/product?q=' + encodeURIComponent(query) },
     ebay
   ];
-}
-
-export function tcgPrices(card) {
-  const { unit, updated, ...prices } = card.pricing?.tcgplayer ?? {};
-  const variants = Object.entries(prices).flatMap(([variant, values]) => {
-    if (!values || typeof values !== 'object' || Array.isArray(values)) return [];
-    const amount = values.marketPrice;
-    return [{ label: printingLabel(variant), market: amount > 0 && Number.isFinite(amount) ? { amount, currency: unit || 'USD' } : null }];
-  });
-  return { variants, updated: typeof updated === 'string' ? updated.slice(0, 10) : '' };
-}
-
-export function printingLabel(value) {
-  const labels = {
-    normal: 'Normal', holofoil: 'Holofoil', holo: 'Holofoil', reverseholo: 'Reverse Holofoil',
-    reverseholofoil: 'Reverse Holofoil', firstedition: '1st Edition', '1stedition': '1st Edition',
-    firsteditionholofoil: '1st Edition Holofoil', '1steditionholofoil': '1st Edition Holofoil',
-    unlimited: 'Unlimited', unlimitedholofoil: 'Unlimited Holofoil'
-  };
-  const key = value.toLowerCase().replace(/[-_\s]/g, '');
-  return Object.hasOwn(labels, key) ? labels[key] : value;
 }
