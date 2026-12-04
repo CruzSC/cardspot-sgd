@@ -1,5 +1,5 @@
 import { artUrl, parseQuery, withRequestTimeout } from './data.js';
-import { readSlabIdentity, slabLabelEvidence } from './slab.js';
+import { readSlabIdentity, slabCardLabel, slabLabelEvidence } from './slab.js';
 
 function cropped(canvas, [left, top, width, height], threshold) {
   const crop = document.createElement('canvas');
@@ -116,12 +116,11 @@ export async function readCard(worker, canvas, slab, code = null, original = can
     const parsed = parseQuery(numbers.text);
     if (parsed.denominator) identity = parsed;
   }
-  const labelNumbers = [...labelText.matchAll(/#\s*([A-Z]{0,4}\d{1,4})\b/gi)];
-  const number = identity?.number || labelNumbers.sort((a, b) => b[1].length - a[1].length)[0]?.[1] || '';
-  const set = (labelText + '\n' + footerText).match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0]?.toLowerCase();
-  const languageHint = japaneseNumber || /\b(?:JAPANESE|JPN|JP)\b/i.test(labelText) ? 'ja' :
-    /\b(?:ENGLISH|ENG)\b/i.test(labelText) ? 'en' : '';
-  return { number, denominator: identity?.denominator, set, languageHint, slabIdentity, words };
+  const label = slab ? slabCardLabel(labelText) : null;
+  const number = identity?.number || label?.number || '';
+  const set = (label?.setId || footerText.match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0])?.toLowerCase();
+  const languageHint = label?.language || (japaneseNumber ? 'ja' : '');
+  return { number, denominator: identity?.denominator, set, languageHint, slabIdentity, label, words };
 }
 
 function fingerprint(image, segment = [0, 0, 1, 1]) {

@@ -135,16 +135,32 @@
         <div id="slab-readout" class="slab-readout" hidden>
           <strong id="slab-cert-number"></strong>
           <p id="slab-cert-source" class="meta"></p>
-          <a id="verify-slab" target="_blank" rel="noopener noreferrer" hidden>Open PSA certificate</a>
+          <a id="verify-slab" target="_blank" rel="noopener noreferrer" hidden>Open certificate</a>
+          <a id="slab-sales" target="_blank" rel="noopener noreferrer" hidden>Find graded sales by certificate</a>
+          <button id="review-cert" class="outline" type="button" hidden>Check or correct certificate</button>
         </div>
         <div id="photo-actions" class="actions" hidden><button class="outline" id="adjust-photo" type="button">Adjust photo</button><button class="outline" id="retry-photo" type="button">Retry scan</button></div>
         <form id="search-form">
           <div class="search-heading">
-            <label for="query" id="query-label">Search by card or PSA cert</label>
+            <label for="query" id="query-label">Search by card name or number</label>
             <div class="segmented" role="group" aria-label="Search language"><button type="button" data-lang="en" aria-pressed="true">English</button><button type="button" data-lang="ja" aria-pressed="false">Japanese</button></div>
           </div>
           <div class="search-row"><input id="query" type="search" maxlength="180" placeholder="e.g. Umbreon VMAX 215/203" required><button class="outline" type="submit">Search</button></div>
         </form>
+        <details id="certificate-lookup">
+          <summary>Look up a slab certificate</summary>
+          <form id="certificate-form">
+            <div class="grade-row">
+              <label for="certificate-grader">Certificate grader</label>
+              <select id="certificate-grader"></select>
+            </div>
+            <label for="certificate-number">Certificate number</label>
+            <div class="search-row">
+              <input id="certificate-number" type="text" inputmode="numeric" maxlength="12" pattern="[0-9]{6,12}" required>
+              <button type="submit" class="outline">Look up certificate</button>
+            </div>
+          </form>
+        </details>
         <p id="search-status" class="status" role="status" hidden></p>
       </section>
       <section class="panel" id="matches" aria-labelledby="matches-title" hidden>

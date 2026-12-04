@@ -15,6 +15,12 @@ Use Node.js 24. Run npm ci, npm test, and npm run build. Run npx vercel dev from
 
 Keep credentials in server-side deployment settings or an ignored local environment file.
 
+## Look up a slab
+
+Scan the front so the grader, grade, set, and card number are visible. When the label identifies one catalog printing, CardSpot can match it even if the artwork is obscured. You can also search for a card and grade together, such as Umbreon VMAX 215/203 PSA 10.
+
+Use **Look up a slab certificate** to choose a grader and enter its certificate number. CardSpot can open the grader's public verification page where supported and link to a certificate search on Card Ladder. Check OCR-read certificate digits against the label before opening those links.
+
 ## Demo
 
 Start on the scanner and look up Umbreon VMAX 215/203 or リザードンex 201/165. Scan a clear raw card and a slab, then confirm the printing and grade. Switch the display currency and open the active and sold views separately. Confirm live-feed access in the presentation environment before planning to demo in-app transaction prices.

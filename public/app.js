@@ -3,7 +3,7 @@ import { detectSlab, readCard, rankByArtwork } from './recognition.js';
 import { cardFrames } from './card-frame.js';
 import { adjustCorner, bounds, canvasFrom, decodePhoto, guideCorners, rectifyPhoto, rotatePhoto, scanAsset, validCorners } from './photo-tools.js';
 import { updateWalkthrough } from './walkthrough.js';
-import { graders, scores, gradeTiers, parseSlabCode, scanSlabCode, verificationUrl } from './slab.js';
+import { graders, scores, gradeTiers, parseCertQuery, gradedQuery, slabCardLabel, scanSlabCode, verificationUrl, certificateSalesUrl } from './slab.js';
 import { currencies, defaultCurrency, validCurrency, validRate } from './currency.js';
 
 const $ = selector => document.querySelector(selector);
@@ -25,6 +25,7 @@ let scanMode = 'auto';
 let kind = 'raw';
 let grade = { company: '', score: '' };
 let slabCert = null;
+let reviewedCert = null;
 let compScope = 'all';
 let card = sample;
 let example = true;
@@ -126,8 +127,8 @@ function setScanMode(value) {
 }
 
 function updateSearchHint() {
-  $('#query-label').textContent = scanMode === 'raw' ? 'Search by name or number' : 'Search by card or PSA cert';
-  $('#query').placeholder = kind === 'slab' ? 'e.g. PSA cert 12345678' :
+  $('#query-label').textContent = kind === 'slab' ? 'Find a graded card' : 'Search by card name or number';
+  $('#query').placeholder = kind === 'slab' ? 'e.g. Umbreon VMAX 215/203 PSA 10' :
     lang === 'ja' ? 'e.g. リザードンex 201/165' : 'e.g. ' + sample.name + ' ' + collectorNumber(sample);
 }
 for (const button of $$('[data-lang]')) button.onclick = () => setLang(button.dataset.lang);
@@ -273,7 +274,9 @@ function renderResult() {
   const checking = live.loading || live.loadingLocal;
   refresh.setAttribute('aria-disabled', String(Boolean(checking)));
   refresh.textContent = checking ? 'Checking prices…' : 'Refresh prices';
-  const sources = marketSources(card, lang, kind, compGrade());
+  const salesByCert = kind === 'slab' && slabCert?.source !== 'Label OCR' ? certificateSalesUrl(slabCert) : '';
+  const sources = marketSources(card, lang, kind, compGrade()).map(source =>
+    source.id === 'ladder' && salesByCert ? { ...source, url: salesByCert, linkText: 'Find sales for this certificate' } : source);
   const gradePickers = kind === 'slab' ? '<div class="grade-row"><label for="company">Grader</label><select id="company">' +
     '<option value="">Choose grader</option>' + options(graders, grade.company) + '</select><label for="score">Grade</label><select id="score">' +
     '<option value="">Choose grade</option>' + options(scores, grade.score) + '</select>' +
@@ -330,12 +333,34 @@ function showSlabReadout() {
   panel.hidden = kind !== 'slab' || !slabCert;
   if (panel.hidden) return;
   $('#slab-cert-number').textContent = (slabCert.company ? slabCert.company + ' ' : '') + 'cert ' + slabCert.number;
-  $('#slab-cert-source').textContent = slabCert.verified ? 'Matched to a PSA certificate record' : 'Read by ' + slabCert.source + ' · check the label';
+  const record = slabCert.record;
+  $('#slab-cert-source').textContent = record ? [record.name, record.localId ? '#' + record.localId.replace(/^#\s*/, '') : '',
+    record.brand, record.grade].filter(Boolean).join(' · ') :
+    slabCert.source === 'manual lookup' ? 'Open the certificate record to verify the label.' :
+      slabCert.source === 'Label OCR' ? 'Check these digits against the label before opening the certificate.' : 'Read from the barcode. Check the label.';
   const link = $('#verify-slab');
-  const url = verificationUrl(slabCert);
+  const confirmed = slabCert.source !== 'Label OCR';
+  const url = confirmed ? verificationUrl(slabCert) : '';
   link.hidden = !url;
-  if (url) link.href = url;
+  if (url) {
+    link.href = url;
+    link.textContent = 'Open ' + slabCert.company + ' certificate';
+  }
+  const sales = $('#slab-sales');
+  const salesUrl = confirmed ? certificateSalesUrl(slabCert) : '';
+  sales.hidden = !salesUrl;
+  if (salesUrl) sales.href = salesUrl;
+  $('#review-cert').hidden = slabCert.source === 'manual lookup';
 }
+$('#review-cert').onclick = () => {
+  if (!slabCert) return;
+  reviewedCert = slabCert;
+  $('#certificate-lookup').open = true;
+  $('#certificate-grader').value = slabCert.company || 'PSA';
+  const input = $('#certificate-number');
+  input.value = slabCert.number;
+  input.focus();
+};
 
 function resetSlab() {
   slabCert = null;
@@ -346,7 +371,8 @@ function resetSlab() {
 
 function applySlabIdentity(identity) {
   if (!identity) return;
-  if (identity.cert && (!slabCert || (!slabCert.verified && identity.cert.number === slabCert.number))) {
+  if (identity.cert && (!slabCert || (!slabCert.verified &&
+    (identity.cert.number === slabCert.number || slabCert.source === 'Label OCR')))) {
     slabCert = { ...slabCert, ...identity.cert };
   }
   if (slabCert?.verified) return;
@@ -359,39 +385,56 @@ function applySlabIdentity(identity) {
 
 async function matchSlabCertificate(control, revision) {
   const cert = slabCert;
-  if (cert?.company !== 'PSA') return false;
+  if (cert?.company !== 'PSA' || cert.source === 'Label OCR') return false;
   const record = await withRequestTimeout(6500, signal =>
     json('./api/slab-cert?' + new URLSearchParams({ number: cert.number }), signal), control.signal).catch(() => null);
   if (control.signal.aborted || revision !== photoRevision || record?.status !== 'verified') return false;
   const score = record.grade.match(/\b(10|[1-9](?:\.5)?|Authentic)\b/i)?.[1] ?? '';
   grade = { company: 'PSA', score: /^authentic$/i.test(score) ? 'Authentic' : score };
   chooseCompScope();
-  slabCert = { ...cert, verified: true };
+  slabCert = { ...cert, verified: true, record };
   showSlabReadout();
   if (!record.name || !record.localId) return false;
-  const setId = record.brand.match(/\b(?:SV|SM|XY|BW|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0];
-  const language = /\b(?:JAPANESE|JPN|JP)\b/i.test(record.brand) ? 'ja' : 'en';
+  const label = slabCardLabel(record.brand + '\n#' + record.localId.replace(/^#\s*/, ''));
+  if (await matchSlabLabel(label, control, revision, record.name)) return true;
   const parsed = parseQuery(record.localId.replace(/^#\s*/, ''));
-  if (!parsed.number) return false;
-  const matches = await withRequestTimeout(5000, signal => findManualMatches({
-    ...parsed, name: record.name, setId
-  }, language, signal), control.signal).catch(() => []);
-  if (control.signal.aborted || revision !== photoRevision || matches.length !== 1) return false;
-  showCandidates([{ match: matches[0], language }], false, true);
+  const matches = await withRequestTimeout(5000, signal =>
+    findSlabCatalogMatches(parsed, record.name, label.language, signal), control.signal).catch(() => []);
+  if (control.signal.aborted || revision !== photoRevision || !matches.length) return false;
+  showCandidates(matches, false, matches.length === 1);
+  if (matches.length > 1) {
+    status('#scan-status', 'PSA found the certificate. Confirm the exact printing from these matches.');
+    return true;
+  }
   status('#scan-status', 'PSA certificate matched to a card. Check the printing in the result.');
   return true;
 }
 
-async function searchSlabCertificate(cert) {
+async function searchSlabCertificate(cert, preserveMatch = false) {
+  photoRevision++;
   clearSearch();
+  kind = 'slab';
+  if (preserveMatch) slabCert = null;
+  else {
+    resetSlab();
+    card = null;
+  }
+  example = false;
+  updateSearchHint();
+  renderResult();
   const control = new AbortController();
   searchControl = control;
   const revision = photoRevision;
-  applySlabIdentity({ company: 'PSA', cert: { ...cert, company: 'PSA', source: 'manual lookup' } });
-  status('#scan-status', 'Checking the PSA certificate…');
-  if (await matchSlabCertificate(control, revision)) return;
+  applySlabIdentity({ company: cert.company, cert: { ...cert, source: 'manual lookup' } });
+  if (card) renderResult();
+  if (cert.company === 'PSA') {
+    status('#scan-status', 'Checking the PSA certificate…');
+    if (await matchSlabCertificate(control, revision)) return;
+  }
   if (control.signal.aborted || revision !== photoRevision) return;
-  status('#scan-status', 'Open the PSA certificate to check the details, or scan the front of the slab to find the card.');
+  if (card) return status('#scan-status', 'Certificate links updated. Check the grader’s record against the selected card.');
+  status('#scan-status', slabCert?.record ? 'Certificate record found. Search by the card name and number or scan the front to confirm the printing.' :
+    'Open the certificate or the graded sales search below. To identify the card in CardSpot, scan the front or search by its name and number.');
 }
 
 async function refreshCard(selected, language) {
@@ -522,6 +565,15 @@ function lookupQuery(raw) {
 const setWords = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
 const setCache = new Map();
 
+async function catalogSets(language, signal) {
+  const cached = setCache.get(language);
+  if (cached?.expires > Date.now()) return cached.sets;
+  const sets = await json(catalog + '/' + language + '/sets', signal);
+  if (!Array.isArray(sets)) throw new Error('Catalog sets unavailable');
+  setCache.set(language, { sets, expires: Date.now() + 300_000 });
+  return sets;
+}
+
 function splitSet(name, sets) {
   const text = setWords(name);
   const aliases = sets.flatMap(set => [set.id, set.name, set.id === 'sv03.5' ? 'scarlet violet 151' : '']
@@ -548,9 +600,7 @@ async function japaneseName(name, signal) {
 }
 
 async function findManualMatches({ name, number, denominator, setId }, language, signal) {
-  const cached = setCache.get(language);
-  const sets = cached?.expires > Date.now() ? cached.sets : await json(catalog + '/' + language + '/sets', signal);
-  if (sets !== cached?.sets) setCache.set(language, { sets, expires: Date.now() + 300_000 });
+  const sets = await catalogSets(language, signal);
   const bySet = new Map(sets.map(set => [set.id.toLowerCase(), set]));
   const namedSet = setId ? { set: bySet.get(setId.toLowerCase()), name } : splitSet(name, sets);
   if (setId && !namedSet.set) return [];
@@ -573,6 +623,40 @@ async function findManualMatches({ name, number, denominator, setId }, language,
         !(gallery && printedTotal && numberKey(gallery + printedTotal) === numberKey(denominator))) return [];
     return [printing];
   }).sort((a, b) => Number(titles.includes(nameKey(b.name))) - Number(titles.includes(nameKey(a.name))));
+}
+
+async function findSlabCatalogMatches(parsed, name, language, signal) {
+  if (!parsed.number) return [];
+  const languages = language ? [language] : ['en', 'ja'];
+  const results = await Promise.allSettled(languages.map(async language =>
+    (await findManualMatches({ ...parsed, name }, language, signal)).map(match => ({ match, language }))));
+  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+}
+
+async function matchSlabLabel(label, control, revision, name = '') {
+  if (!label?.number) return false;
+  const languages = label.language ? [label.language] : ['en', 'ja'];
+  const matches = await withRequestTimeout(4300, async signal => {
+    const results = await Promise.allSettled(languages.map(async language => {
+      const sets = await catalogSets(language, signal);
+      const printedText = ' ' + setWords(label.text) + ' ';
+      const named = sets.filter(set => {
+        const alias = setWords(set.name);
+        return alias.length >= 5 && printedText.includes(' ' + alias + ' ');
+      }).sort((a, b) => b.name.length - a.name.length);
+      const set = label.setId ? sets.find(set => set.id.toLowerCase() === label.setId.toLowerCase()) :
+        named.length && (named.length === 1 || named[0].name.length > named[1].name.length) ? named[0] : null;
+      if (!set) return [];
+      return (await findManualMatches({ name, number: label.number, denominator: label.denominator, setId: set.id },
+        language, signal)).map(match => ({ match, language }));
+    }));
+    return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  }, control.signal).catch(() => []);
+  if (control.signal.aborted || revision !== photoRevision || matches.length !== 1) return false;
+  showCandidates(matches, false, true);
+  status('#scan-status', slabCert?.verified ? 'PSA certificate matched to a card. Check the printing in the result.' :
+    (matches[0].language === 'ja' ? 'Japanese' : 'English') + ' slab matched from its label. Confirm the card and grade.');
+  return true;
 }
 
 async function search(raw) {
@@ -656,18 +740,29 @@ async function findPhotoCandidates(found, canvases, slab, control) {
 }
 $('#search-form').onsubmit = event => {
   event.preventDefault();
+  const input = $('#query').value.trim();
+  const cert = parseCertQuery(input);
+  if (cert) return searchSlabCertificate(cert);
   photoRevision++;
+  clearSearch();
   status('#scan-status', '');
-  const query = $('#query').value.trim();
-  const cert = scanMode !== 'raw' ? parseSlabCode(query.replace(/^PSA(?:\s+CERT)?\s*#?\s*/i, '')) : null;
-  kind = cert || scanMode === 'slab' ? 'slab' : 'raw';
+  const result = gradedQuery(input);
+  kind = result.company || scanMode === 'slab' ? 'slab' : 'raw';
   updateSearchHint();
   resetSlab();
+  if (result.company) applySlabIdentity(result);
   card = null;
   example = false;
   renderResult();
-  if (cert) searchSlabCertificate(cert);
-  else search(query);
+  if (result.query) search(result.query);
+  else status('#search-status', 'Add the printed card name or number to search for this grade.');
+};
+$('#certificate-grader').innerHTML = options(graders, 'PSA');
+$('#certificate-form').onsubmit = event => {
+  event.preventDefault();
+  const preserveMatch = Boolean(card && reviewedCert && reviewedCert === slabCert);
+  reviewedCert = null;
+  searchSlabCertificate({ company: $('#certificate-grader').value, number: $('#certificate-number').value }, preserveMatch);
 };
 
 function getOcr() {
@@ -854,6 +949,10 @@ async function scanPhoto() {
         showType();
         if (await matchCertificate()) return;
         if (control.signal.aborted) return;
+        if (found.label?.number && (!found.denominator || numberKey(found.label.number) === numberKey(found.number))) {
+          if (await matchSlabLabel(found.label, control, revision)) return;
+          if (control.signal.aborted) return;
+        }
       }
       const query = $('#query');
       if (!index && found.number && (!query.value || query.value === query.dataset.photoNumber)) {
@@ -884,8 +983,8 @@ async function scanPhoto() {
       return status('#scan-status', 'Check the suggested cards below. If none match, adjust the photo and scan again.');
     }
     status('#search-status', '');
-    if (slab && verificationUrl(slabCert)) {
-      return status('#scan-status', 'PSA cert read. Scan the front of the slab to match the card, or open the PSA certificate.');
+    if (slab && (verificationUrl(slabCert) || certificateSalesUrl(slabCert))) {
+      return status('#scan-status', 'Certificate read. Open the certificate or graded sales search below, or scan a clear photo of the front.');
     }
     if (catalogFailed) return status('#scan-status', 'The card catalogs did not respond. Use Retry scan to check the same photo again.');
     status('#scan-status', 'No card match. Adjust the photo to the card’s corners, retake it in even light, or look up the name or number.');

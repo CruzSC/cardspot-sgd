@@ -7,11 +7,12 @@ const certPattern = /^\d{6,12}$/;
 const gradeScore = '(10|[1-9](?:\\.5)?|Authentic)';
 const companies = '(PSA|CGC|BGS|SGC|TAG|ACE|ARS)';
 const adjacentGrade = new RegExp('\\b' + companies + '\\s*[:.-]?\\s*' + gradeScore + '(?![\\d.])\\b', 'i');
-const namedGrade = new RegExp('\\b(?:GEM\\s*(?:MINT|MT)|PRISTINE|MINT|NM[- ]?MT|EX[- ]?MT|GRADE)[^\\p{L}\\p{N}]*' + gradeScore + '(?![\\d.])\\b', 'iu');
+const namedGrade = new RegExp('\\b(?:GEM\\s*(?:MINT|MT)|PRISTINE|BLACK\\s+LABEL|MINT|NM[- ]?MT|EX[- ]?MT|GRADE)[^\\p{L}\\p{N}]*' + gradeScore + '(?![\\d.])\\b', 'iu');
 const psaUrl = 'https://www.psacard.com/cert/';
 let decoder;
 
 export function parseSlabCode(value) {
+  value = value.normalize('NFKC').trim();
   if (certPattern.test(value)) return { number: value, company: '' };
   try {
     const url = new URL(value);
@@ -19,8 +20,45 @@ export function parseSlabCode(value) {
     if (url.protocol === 'https:' && ['psacard.com', 'www.psacard.com'].includes(url.hostname) && match) {
       return { number: match[1], company: 'PSA' };
     }
+    const cgc = /^\/certlookup\/(\d{6,12})(?:\/[^/]*)?\/?$/i.exec(url.pathname);
+    if (url.protocol === 'https:' && ['cgccards.com', 'www.cgccards.com'].includes(url.hostname) && cgc) {
+      return { number: cgc[1], company: 'CGC' };
+    }
   } catch { /* Some slab barcodes carry only the printed number. */ }
   return null;
+}
+
+export function parseCertQuery(value) {
+  const input = value.normalize('NFKC').trim();
+  const code = parseSlabCode(input);
+  if (code?.company) return code;
+  const prefixed = new RegExp('^' + companies + '(?:\\s+CERT(?:IFICATION)?(?:\\s+(?:NO\\.?|NUMBER))?)?\\s*#?\\s*(\\d{6,12})$', 'i').exec(input);
+  return prefixed ? { company: prefixed[1].toUpperCase(), number: prefixed[2] } : null;
+}
+
+export function gradedQuery(value) {
+  const input = value.normalize('NFKC').trim();
+  const grades = new RegExp('\\b' + companies + '\\s*(?:(Pristine|Black\\s+Label|Gem\\s+(?:Mint|MT))\\s+)?' +
+    gradeScore + '(?![\\d./-])\\b(?:\\s+(Pristine|Black\\s+Label|Gem\\s+(?:Mint|MT))\\b)?', 'i');
+  const match = grades.exec(input);
+  if (!match) return { query: input };
+  const company = match[1].toUpperCase();
+  const score = /^authentic$/i.test(match[3]) ? 'Authentic' : match[3];
+  const tier = gradeTiers[company];
+  return { query: input.replace(match[0], ' ').trim(), company, score,
+    tier: tier && (match[2] || match[4])?.replace(/\s+/g, ' ').toLowerCase() === tier.toLowerCase() ? tier : '' };
+}
+
+export function slabCardLabel(text) {
+  const label = text.normalize('NFKC');
+  const numberLines = label.replace(/\bCERT(?:IFICATION)?(?:\s*(?:NO\.?|NUMBER))?\s*[:#-]?\s*\d{6,12}\b/gi, '');
+  const full = numberLines.match(/\b([A-Z]{0,4}\d{1,4})\s*\/\s*(\d{1,4})\b/i);
+  const hashNumbers = [...numberLines.matchAll(/#\s*([A-Z]{0,4}\d{1,4})(?![\p{L}\p{N}])/giu)];
+  const number = full?.[1] || hashNumbers.sort((a, b) => b[1].length - a[1].length)[0]?.[1] || '';
+  const setId = label.match(/\b(?:SV|SM|XY|BW|SWSH|S|M)\d{1,2}(?:\.\d)?[A-Z]?\b/i)?.[0];
+  const language = /\b(?:JAPANESE|JPN|JP)\b/i.test(label) ? 'ja' :
+    /\b(?:ENGLISH|ENG)\b/i.test(label) ? 'en' : '';
+  return { text: label, number, denominator: full?.[2] || '', setId, language };
 }
 
 function loadDecoder() {
@@ -79,5 +117,14 @@ export function slabLabelEvidence(text, code, identity = readSlabIdentity(text, 
 }
 
 export function verificationUrl(cert) {
-  return cert?.company === 'PSA' && certPattern.test(cert.number) ? psaUrl + cert.number + '/psa' : '';
+  if (!certPattern.test(cert?.number ?? '')) return '';
+  if (cert.company === 'PSA') return psaUrl + cert.number + '/psa';
+  if (cert.company === 'CGC') return 'https://www.cgccards.com/certlookup/' + cert.number + '/';
+  if (cert.company === 'BGS') return 'https://www.beckett.com/grading/card-lookup?item_type=BGS&item_id=' + cert.number;
+  return '';
+}
+
+export function certificateSalesUrl(cert) {
+  if (!['PSA', 'CGC', 'BGS', 'SGC'].includes(cert?.company) || !certPattern.test(cert.number)) return '';
+  return 'https://app.cardladder.com/search?' + new URLSearchParams({ cert: cert.number, grader: cert.company.toLowerCase() });
 }
